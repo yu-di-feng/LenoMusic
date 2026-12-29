@@ -76,3 +76,14 @@ update-desktop-database ~/.local/share/applications/ 2>/dev/null || true
 - 许可：[Apache-2.0](LICENSE)。代码源自 [LenoLang](https://github.com/cheng8214/LenoLang)（MIT），派生部分的版权声明继续保留。
 
 开发相关：`test/` 下是可直接运行的离线回归脚本；`--check` 可做静态语义检查。
+
+## 本 fork 基于 v0.2.14 的修改（Apache-2.0 修改声明）
+
+以下改动均在此仓库完成，原版见 [cheng8214/LenoMusic](https://github.com/cheng8214/LenoMusic)：
+
+- **macOS Apple Silicon 原生适配**：构建脚本按 `uname -m` 选目标；ARM64 FFI 汇编桩、变参调用与 mac dylib 加载修复（以补丁形式入 `macos/scripts/patches/`，随构建自动应用）
+- **框架层 IME 修复**：`TEXT_EDITING` 组词事件、Edit 组词态跟踪、输入框 SPACE 不再误触发"提交"（修中文输入法选候选词误触发搜索）
+- **界面暗黑主题**：全局深色 + 白字，图标按亮度重制（`images/`）
+- **格式选择修复**：下拉随阶段 A 结果实时刷新启用（修"搜索中格式下拉灰死不可选"）、预选格式即时过滤
+- **搜索输入修复**：程序化填词统一走 `kw_did_change()`（自检钩子可驱动）
+- **windows-kit/**：Windows 侧一键应用上述框架修复并打包（`apply-framework-fix.ps1`）
