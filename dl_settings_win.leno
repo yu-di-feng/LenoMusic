@@ -229,7 +229,7 @@ func build_body(Window parent, string defaultCache, OverlayDialog ov, func(DlSet
 
     // ==================== TabControl：下载 / 界面 / 缓存 ====================
     var tabs = SDL3.createTabControl({x: 0, y: 0, w: dw - 32, h: 340, tabs: ["下载", "界面", "缓存"], active: 0,
-                                      show_header: true, border: false, bg_color: #F5F6F8FF})
+                                      show_header: true, border: false, bg_color: #2C2E36FF})
     tabs.setPageLayout(0, pageDl)
     tabs.setPageLayout(1, pageUi)
     tabs.setPageLayout(2, pageCache)

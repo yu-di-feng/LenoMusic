@@ -53,10 +53,10 @@ const Array[string] DISCLAIMER = [
     "· 若权利人认为本工具不妥，请联系作者删除。"
 ]
 
-// 次要文字色（与主界面同一口径：#5A5A5A 在浅色底上够清楚又不抢主文字 ✓）
-const COLOR_DIM = #5A5A5AFF
+// 次要文字色（与主界面同一口径：#9AA2B0 在暗色底上够清楚又不抢主文字 ✓）
+const COLOR_DIM = #9AA2B0FF
 // 分隔线色（与标题栏那条发丝线同色 ⇒ 全应用一个观感 ✓）
-const COLOR_LINE = #D5D8DFFF
+const COLOR_LINE = #464A54FF
 
 // 数组 → 多行文本（Label 认 `\n` ✓ 见 sdl_label 的 wrap/多行那条路 ✓）
 func joinlines(Array[string] ls): string {
