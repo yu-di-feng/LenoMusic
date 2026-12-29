@@ -7,8 +7,10 @@ exec > >(tee logs/build.log) 2>&1
 lock="$PWD/work/.building"
 if ! mkdir "$lock" 2>/dev/null; then echo "工作目录正在构建，锁目录 $lock"; exit 1; fi
 trap 'rmdir "$lock"' EXIT
-trap 'echo "构建失败，行号 $LINENO。请查看 $PWD/logs 中对应步骤的日志。"' ERR
-[[ $(uname -s) == Darwin && $(uname -m) == x86_64 && $(sysctl -n hw.optional.arm64 2>/dev/null || echo 0) != 1 ]] || { echo "此版本只面向 Intel Mac"; exit 1; }
+trap 'echo "构建失败。请查看 $PWD/logs 中对应步骤的日志。"' ERR
+[[ $(uname -s) == Darwin ]] || { echo "仅支持 macOS"; exit 1; }
+arch=$(uname -m)
+echo "目标架构：$arch"
 echo "正在为 $(sysctl -n machdep.cpu.brand_string) 构建 LenoMusic"
 sw_vers
 xcode-select -p

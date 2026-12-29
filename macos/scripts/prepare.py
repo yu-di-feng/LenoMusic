@@ -50,12 +50,14 @@ def change(path, a, b):
 
 
 # 复用经过逐一比较的兼容改动。新版 SDL 定义、图集、主题、控件、窗口及应用代码保留上游。
+# ★ web_curl_core 不再从 port-reference 覆盖：上游 abe4bd89 起把 curl 变参调用改成了
+#   ffi.call_variadic_*（Apple ARM64 必需），且已含 macOS 加载分支；旧版在 arm64 上
+#   setopt/getinfo 的变参传参出错 ⇒ URL_MALFORMAT / 崩溃。
 for f in [
     "LenoMusic/lib/music_core",
     "LenoCrypto/lib/crypto_fast",
     "LenoImage/lib/image_native",
     "LenoSDL3/lib/sdl_font",
-    "LenoWeb/lib/web_curl_core",
     "LenoWeb/lib/web_charset",
     "LenoWeb/lib/web_net",
 ]:
@@ -121,6 +123,46 @@ change(
     "func _iconvLib(): iconv_charset {",
     """func _iconvLib(): iconv_charset {
     if _os() == "macos" { return ffi.load("/usr/lib/libiconv.dylib") }""",
+)
+# 移植上游 c1fba118：HttpClient.setDownloadTimeouts —— 下载期间取消总时限、改低速判死
+# （上游 LenoMusic v0.2.14 的 dl_engine 已调用；锁定版 LenoLang 0.5.3 的 LenoWeb 还没有）
+change(
+    m / "LenoWeb/lib/web_net.leno",
+    '    int _timeoutMs = 30000  // 当前总超时限（毫秒）。下载期间会临时放宽、用完按它恢复（见 downloadResume）',
+    """    int _timeoutMs = 30000  // 当前总超时限（毫秒）。下载期间会临时放宽、用完按它恢复（见 downloadResume）
+    int _dlTimeoutBak = -1  // ★ 2026-12-28：setDownloadTimeouts(true) 时备份的 _timeoutMs（-1 = 当前不在下载模式）""",
+)
+change(
+    m / "LenoWeb/lib/web_net.leno",
+    """    // 设置连接超时（毫秒）
+    func setConnectTimeout(int ms): int {""",
+    """    // ★ 2026-12-28 反哺（LenoMusic 下载半截/损坏）：把请求超时切到**下载模式**。
+    //   与 downloadResume 同一口径：取消总时限（TIMEOUT_MS=0，否则 30s 把大文件/慢链路的
+    //   整包 200 下载从中途掐断 ⇒ 正文半截、statusCode 却已是 200，调用方会当成功落盘 ✗），
+    //   改用低速判死（平均 <1 B/s 且持续 60s 才放弃）。
+    //   用完必须 `setDownloadTimeouts(false)` 恢复，否则后续歌词/封面请求也失去总时限。
+    //   可重入：重复 true 不覆盖备份、重复 false 不重复恢复。
+    func setDownloadTimeouts(bool on): bool {
+        if not ok { return false }
+        if on {
+            if _dlTimeoutBak < 0 { _dlTimeoutBak = _timeoutMs }
+            core.setopt_int(handle, Opt.TIMEOUT_MS, 0)
+            core.setopt_int(handle, Opt.LOW_SPEED_LIMIT, 1)
+            core.setopt_int(handle, Opt.LOW_SPEED_TIME, 60)
+            return true
+        }
+        if _dlTimeoutBak < 0 { return true }          // 没进过下载模式 ⇒ 不用恢复
+        int t = _dlTimeoutBak
+        _dlTimeoutBak = -1
+        _timeoutMs = t
+        core.setopt_int(handle, Opt.TIMEOUT_MS, t)
+        core.setopt_int(handle, Opt.LOW_SPEED_LIMIT, 0)
+        core.setopt_int(handle, Opt.LOW_SPEED_TIME, 0)
+        return true
+    }
+
+    // 设置连接超时（毫秒）
+    func setConnectTimeout(int ms): int {""",
 )
 change(
     app / "musicdl_gui.leno",

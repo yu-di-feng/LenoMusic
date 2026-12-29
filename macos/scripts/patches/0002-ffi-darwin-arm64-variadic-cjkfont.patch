@@ -1,0 +1,398 @@
+From abe4bd898173de99948be8635a72dcf04550de38 Mon Sep 17 00:00:00 2001
+From: dadada98hu <369418436+dadada98hu@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 23:27:52 +0800
+Subject: [PATCH] fix(macos): add variadic FFI support for Darwin ARM64 and
+ macOS system CJK font fallback
+
+---
+ build/leno_module/LenoSDL3/lib/sdl_font.leno  | 42 ++++++++++++++++
+ .../LenoWeb/lib/web_curl_core.leno            | 14 +++---
+ src/module/ffi/ffi.c                          | 48 +++++++++++++++++--
+ src/module/ffi/leno_ffi.h                     |  1 +
+ src/module/ffi/leno_ffi_arm64.c               | 30 +++++++++++-
+ src/module/ffi/leno_ffi_linux.c               |  8 ++--
+ src/module/ffi/leno_ffi_win64.c               | 16 +++++--
+ 7 files changed, 139 insertions(+), 20 deletions(-)
+
+diff --git a/build/leno_module/LenoSDL3/lib/sdl_font.leno b/build/leno_module/LenoSDL3/lib/sdl_font.leno
+index e3a102751..e1131b35a 100644
+--- a/build/leno_module/LenoSDL3/lib/sdl_font.leno
++++ b/build/leno_module/LenoSDL3/lib/sdl_font.leno
+@@ -222,6 +222,13 @@ export struct Font {
+             case "android" {
+                 cands = ["/system/fonts/NotoSansCJK-Regular.ttc", "/system/fonts/NotoColorEmoji.ttf"]
+             }
++            case "macos" {
++                cands = ["/System/Library/Fonts/PingFang.ttc",
++                         "/System/Library/Fonts/Hiragino Sans GB.ttc",
++                         "/System/Library/Fonts/STHeiti Medium.ttc",
++                         "/System/Library/Fonts/Apple Color Emoji.ttc",
++                         "/System/Library/Fonts/Apple Symbols.ttf"]
++            }
+             default {
+                 cands = ["/usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc",
+                          "/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf",
+@@ -764,12 +771,30 @@ export func defaultCjkFont(): string {
+         }
+         return ""
+     }
++    if _os() == "macos" {
++        Array[string] cands = ["/System/Library/Fonts/PingFang.ttc",
++                               "/System/Library/Fonts/Hiragino Sans GB.ttc",
++                               "/System/Library/Fonts/STHeiti Medium.ttc",
++                               "/System/Library/Fonts/STHeiti Light.ttc",
++                               "/System/Library/Fonts/Supplemental/Songti.ttc"]
++        for cands to p {
++            if files.exists(p) { return p }
++        }
++        return ""
++    }
+     return linux_font_find()
+ }
+ 
+ // 同上的 **Light 字重**（Windows: msyhl.ttc）：笔画更细，大字号标题与侧栏更秀气 ✓
+ export func defaultCjkFontLight(): string {
+     if _os() == "windows" { return win_font_dir() + "/msyhl.ttc" }
++    if _os() == "macos" {
++        Array[string] cands = ["/System/Library/Fonts/STHeiti Light.ttc",
++                               "/System/Library/Fonts/Hiragino Sans GB.ttc"]
++        for cands to p {
++            if files.exists(p) { return p }
++        }
++    }
+     return ""
+ }
+ // 获取一个 Font 并登记引用（引用计数 +1）。配对 releaseFont 释放；
+@@ -997,6 +1022,23 @@ export func createFontAuto(float reqsize, int style = 0): Font {
+         print("[font] android 没找到系统字体（/system/fonts）")
+         return createFont(cands[0], ptsize, style)
+     }
++    if _os() == "macos" {
++        Array[string] cands = ["/System/Library/Fonts/PingFang.ttc",
++                               "/System/Library/Fonts/Hiragino Sans GB.ttc",
++                               "/System/Library/Fonts/STHeiti Medium.ttc",
++                               "/System/Library/Fonts/STHeiti Light.ttc",
++                               "/System/Library/Fonts/Supplemental/Songti.ttc",
++                               "/System/Library/Fonts/Helvetica.ttc"]
++        for cands to p {
++            if not files.exists(p) { continue }
++            Font cachedM = _findCachedFont(p, ptsize, style)
++            if cachedM.ok { return cachedM }
++            Font fm = createFont(p, ptsize, style)
++            if fm.ok { return fm }
++        }
++        print("[font] macOS 没找到系统字体（/System/Library/Fonts）")
++        return createFont(cands[0], ptsize, style)
++    }
+     // Linux: 各发行版字体路径都不一样（Arch 在 /usr/share/fonts/noto/、Fedora 在
+     //   google-noto-cjk/…）⇒ **按关键字在常见根目录里递归找**，不写死单一路径 ✓
+     string found = linux_font_find()
+diff --git a/build/leno_module/LenoWeb/lib/web_curl_core.leno b/build/leno_module/LenoWeb/lib/web_curl_core.leno
+index a45801f97..62f4c2236 100644
+--- a/build/leno_module/LenoWeb/lib/web_curl_core.leno
++++ b/build/leno_module/LenoWeb/lib/web_curl_core.leno
+@@ -487,22 +487,22 @@ export func unescape(Ptr[u8] handle, string url): string {
+ 
+ // 设置整数选项
+ export func setopt_int(Ptr[u8] handle, int option, int value): int {
+-    return ffi.call_int(lib(), "curl_easy_setopt", handle, option, value)
++    return ffi.call_variadic_int(lib(), "curl_easy_setopt", 2, handle, option, value)
+ }
+ 
+ // 设置字符串选项
+ export func setopt_str(Ptr[u8] handle, int option, string value): int {
+-    return ffi.call_int(lib(), "curl_easy_setopt", handle, option, value)
++    return ffi.call_variadic_int(lib(), "curl_easy_setopt", 2, handle, option, value)
+ }
+ 
+ // 设置指针选项（如回调函数、slist 等）
+ export func setopt_ptr(Ptr[u8] handle, int option, any value): int {
+-    return ffi.call_int(lib(), "curl_easy_setopt", handle, option, value)
++    return ffi.call_variadic_int(lib(), "curl_easy_setopt", 2, handle, option, value)
+ }
+ 
+ // 设置浮点选项（如超时等，libcurl 会将 double 转为 long）
+ export func setopt_double(Ptr[u8] handle, int option, float value): int {
+-    return ffi.call_int(lib(), "curl_easy_setopt", handle, option, value)
++    return ffi.call_variadic_int(lib(), "curl_easy_setopt", 2, handle, option, value)
+ }
+ 
+ // ==================== getinfo 封装 ====================
+@@ -514,7 +514,7 @@ export func getinfo_int(Ptr[u8] handle, int option): int {
+     //   改名 `_rc` 是按编译器"未使用变量"的建议显式声明这个意图 ✓
+     //   （2026-10-10：这条警告是新加的未使用变量检查报出来的 ✓ 真正的修法是给调用方
+     //    加错误处理 ✓ 那是行为变更 ⇒ 留待单独评估 ✓）
+-    int _rc = ffi.call_int(lib(), "curl_easy_getinfo", handle, option, buf)
++    int _rc = ffi.call_variadic_int(lib(), "curl_easy_getinfo", 2, handle, option, buf)
+     int val = ffi.read_int64(buf, 0)
+     ffi.free(buf)
+     return val
+@@ -527,7 +527,7 @@ export func getinfo_str(Ptr[u8] handle, int option): string {
+     //   改名 `_rc` 是按编译器"未使用变量"的建议显式声明这个意图 ✓
+     //   （2026-10-10：这条警告是新加的未使用变量检查报出来的 ✓ 真正的修法是给调用方
+     //    加错误处理 ✓ 那是行为变更 ⇒ 留待单独评估 ✓）
+-    int _rc = ffi.call_int(lib(), "curl_easy_getinfo", handle, option, buf)
++    int _rc = ffi.call_variadic_int(lib(), "curl_easy_getinfo", 2, handle, option, buf)
+     Ptr[u8] ptr = ffi.read_ptr(buf, 0)
+     string s = ""
+     if ptr != null { s = ffi.read_string(ptr, 0) }
+@@ -542,7 +542,7 @@ export func getinfo_double(Ptr[u8] handle, int option): float {
+     //   改名 `_rc` 是按编译器"未使用变量"的建议显式声明这个意图 ✓
+     //   （2026-10-10：这条警告是新加的未使用变量检查报出来的 ✓ 真正的修法是给调用方
+     //    加错误处理 ✓ 那是行为变更 ⇒ 留待单独评估 ✓）
+-    int _rc = ffi.call_int(lib(), "curl_easy_getinfo", handle, option, buf)
++    int _rc = ffi.call_variadic_int(lib(), "curl_easy_getinfo", 2, handle, option, buf)
+     float val = ffi.read_double(buf, 0)
+     ffi.free(buf)
+     return val
+diff --git a/src/module/ffi/ffi.c b/src/module/ffi/ffi.c
+index 6e9fd42af..677522fa9 100644
+--- a/src/module/ffi/ffi.c
++++ b/src/module/ffi/ffi.c
+@@ -844,7 +844,7 @@ static Value ffi_pump_callbacks_func(int argc, Value* args);
+ static int g_callback_marshal_initialized;
+ static volatile int g_pending_count;
+ 
+-static Value ffi_call_impl(int argc, Value* args, int ret_type_kind, const int* arg_types) {
++static Value ffi_call_impl_ex(int argc, Value* args, int ret_type_kind, const int* arg_types, int arg_start, int fixed_args) {
+     // 库对象为空检查：避免 null.bl_xxx() 触发 0xC0000005 访问违规崩溃
+     // 常见原因：ffi.load 失败返回 null，或 clib 实例未正确持有（如跨模块/模块级变量初始化失败）
+     if (val_is_null(args[0]) || !val_is_obj(args[0])) {
+@@ -867,9 +867,6 @@ static Value ffi_call_impl(int argc, Value* args, int ret_type_kind, const int*
+     ObjString* name_str = (ObjString*)val_as_obj(args[1]);
+     const char* func_name = name_str->chars;
+ 
+-    /* 函数参数从第3个（index=2）开始 */
+-    int arg_start = 2;
+-
+     /* 获取函数地址（先查缓存，未命中再调 OS） */
+     void* func = ffi_cache_lookup(lib, func_name);
+     if (!func) {
+@@ -898,8 +895,10 @@ static Value ffi_call_impl(int argc, Value* args, int ret_type_kind, const int*
+ 
+     /* 构建 FFI 签名和参数 */
+     FFISignature sig;
++    memset(&sig, 0, sizeof(sig));
+     sig.ret_type = ffi_ret_type;
+     sig.nargs = argc - arg_start;
++    sig.fixed_args = fixed_args;
+     if (sig.nargs > FFI_MAX_ARGS) sig.nargs = FFI_MAX_ARGS;
+ 
+     FFIArg ffi_args[FFI_MAX_ARGS];
+@@ -1176,6 +1175,23 @@ static Value ffi_call_impl(int argc, Value* args, int ret_type_kind, const int*
+     return val_int_safe(result.i);
+ }
+ 
++static Value ffi_call_impl(int argc, Value* args, int ret_type_kind, const int* arg_types) {
++    return ffi_call_impl_ex(argc, args, ret_type_kind, arg_types, 2, -1);
++}
++
++static Value ffi_call_variadic_dispatch(int argc, Value* args, int ret_type_kind) {
++    if (argc < 3 || !val_is_int(args[2])) {
++        native_throw_error("ffi.call_variadic_* 需要第 3 个参数 fixed_args 为非负整数");
++        return val_null();
++    }
++    int fixed_args = (int)val_as_int(args[2]);
++    if (fixed_args < 0) {
++        native_throw_error("ffi.call_variadic_* 的 fixed_args 不能为负数");
++        return val_null();
++    }
++    return ffi_call_impl_ex(argc, args, ret_type_kind, NULL, 3, fixed_args);
++}
++
+ /* ffi.call(lib, name, ...) - 调用库中的函数（返回 int） */
+ static Value ffi_call_func(int argc, Value* args) {
+     fprintf(stderr, "[FFI Deprecation] ffi.call() 已弃用，请使用 ffi.call_int() 等明确返回类型的函数。\n");
+@@ -1187,6 +1203,23 @@ static Value ffi_call_int_func(int argc, Value* args) {
+     return ffi_call_impl(argc, args, TYPE_I32, NULL);
+ }
+ 
++/* ffi.call_variadic_int(lib, name, fixed_args, ...) - 调用 C 变参函数（Apple ARM64 等平台必需） */
++static Value ffi_call_variadic_int_func(int argc, Value* args) {
++    return ffi_call_variadic_dispatch(argc, args, TYPE_I32);
++}
++
++static Value ffi_call_variadic_double_func(int argc, Value* args) {
++    return ffi_call_variadic_dispatch(argc, args, TYPE_F64);
++}
++
++static Value ffi_call_variadic_ptr_func(int argc, Value* args) {
++    return ffi_call_variadic_dispatch(argc, args, TYPE_PTR);
++}
++
++static Value ffi_call_variadic_void_func(int argc, Value* args) {
++    return ffi_call_variadic_dispatch(argc, args, TYPE_NULL);
++}
++
+ /* ffi.call_double(lib, name, ...) - 调用库中的函数（返回 double） */
+ static Value ffi_call_double_func(int argc, Value* args) {
+     return ffi_call_impl(argc, args, TYPE_F64, NULL);
+@@ -3826,8 +3859,10 @@ Value ffi_callback_create_with_sig(Value func_val, int ret_type, int param_count
+         native_throw_error("内存不足");
+         return val_null();
+     }
++    memset(sig, 0, sizeof(FFISignature));
+     sig->ret_type = (FFIType)ret_type;
+     sig->nargs = param_count;
++    sig->fixed_args = -1;
+     for (int i = 0; i < param_count; i++) {
+         sig->arg_types[i] = (FFIType)param_types[i];
+     }
+@@ -4006,6 +4041,11 @@ void ffi_init_module(void) {
+     native_register_module_method("ffi", "call_void", ffi_call_void_func, &NATIVE_T_NULL, NATIVE_VARARG(2, NATIVE_ARITY_ANY, 2, call_params, TYPE_ANY));
+     native_register_module_method("ffi", "call_ptr", ffi_call_ptr_func, &NATIVE_T_PTR, NATIVE_VARARG(2, NATIVE_ARITY_ANY, 2, call_params, TYPE_ANY));
+     native_register_module_method("ffi", "call_bool", ffi_call_bool_func, &NATIVE_T_BOOL, NATIVE_VARARG(2, NATIVE_ARITY_ANY, 2, call_params, TYPE_ANY));
++    TypeKind call_var_params[] = {TYPE_ANY, TYPE_STRING, TYPE_INT};
++    native_register_module_method("ffi", "call_variadic_int", ffi_call_variadic_int_func, &NATIVE_T_INT, NATIVE_VARARG(3, NATIVE_ARITY_ANY, 3, call_var_params, TYPE_ANY));
++    native_register_module_method("ffi", "call_variadic_double", ffi_call_variadic_double_func, &NATIVE_T_FLOAT, NATIVE_VARARG(3, NATIVE_ARITY_ANY, 3, call_var_params, TYPE_ANY));
++    native_register_module_method("ffi", "call_variadic_ptr", ffi_call_variadic_ptr_func, &NATIVE_T_PTR, NATIVE_VARARG(3, NATIVE_ARITY_ANY, 3, call_var_params, TYPE_ANY));
++    native_register_module_method("ffi", "call_variadic_void", ffi_call_variadic_void_func, &NATIVE_T_NULL, NATIVE_VARARG(3, NATIVE_ARITY_ANY, 3, call_var_params, TYPE_ANY));
+ 
+     /* ===== 错误码 ===== */
+     native_register_module_method("ffi", "last_error", ffi_last_error_func, &NATIVE_T_INT, NATIVE_FIXED_NONE(0));
+diff --git a/src/module/ffi/leno_ffi.h b/src/module/ffi/leno_ffi.h
+index 022f7e703..47529c097 100644
+--- a/src/module/ffi/leno_ffi.h
++++ b/src/module/ffi/leno_ffi.h
+@@ -87,6 +87,7 @@ typedef struct {
+ typedef struct {
+     FFIType ret_type;                  /* 返回值类型 */
+     int     nargs;                     /* 参数个数 */
++    int     fixed_args;                /* 变参函数的固定参数个数；< 0 表示非变参 */
+     FFIType arg_types[FFI_MAX_ARGS];   /* 每个参数的类型 */
+ } FFISignature;
+ 
+diff --git a/src/module/ffi/leno_ffi_arm64.c b/src/module/ffi/leno_ffi_arm64.c
+index c36ca4c96..d11d88855 100644
+--- a/src/module/ffi/leno_ffi_arm64.c
++++ b/src/module/ffi/leno_ffi_arm64.c
+@@ -268,14 +268,35 @@ static FFIValue call_generic(void* func, const FFISignature* sig, const FFIArg*
+ 
+     for (int i = 0; i < total; i++) {
+         FFIType t = args[i].type;
++        int is_vararg = (sig->fixed_args >= 0 && i >= sig->fixed_args);
++#ifdef __APPLE__
++        /* Apple ARM64 (Darwin) ABI：变参函数的省略号参数（i >= fixed_args）
++         * 一律走栈上 8 字节槽（绝不进 X0-X7 / V0-V7），float 提升为 double。 */
++        if (is_vararg) {
++            uint64_t slot = 0;
++            if (is_float_type(t)) {
++                double dv = (t == FFI_TYPE_FLOAT) ? (double)args[i].value.f : args[i].value.d;
++                memcpy(&slot, &dv, sizeof(double));
++            } else if (t == FFI_TYPE_POINTER) {
++                slot = (uint64_t)(intptr_t)args[i].value.p;
++            } else {
++                slot = (uint64_t)args[i].value.i;
++            }
++            stk_off = (stk_off + 7) & ~(size_t)7;
++            memcpy(stk_bytes + stk_off, &slot, 8);
++            stk_off += 8;
++            continue;
++        }
++#endif
+         if (is_float_type(t)) {
+             uint64_t bits = 0;
+-            if (t == FFI_TYPE_FLOAT) {
++            if (t == FFI_TYPE_FLOAT && !is_vararg) {
+                 /* f32：位模式放低 4 字节 ⇒ 桩里 ldr d 加载后低 32 位仍是这个 float ✓ */
+                 float v = args[i].value.f;
+                 memcpy(&bits, &v, sizeof(float));
+             } else {
+-                memcpy(&bits, &args[i].value.d, sizeof(double));
++                double dv = (t == FFI_TYPE_FLOAT) ? (double)args[i].value.f : args[i].value.d;
++                memcpy(&bits, &dv, sizeof(double));
+             }
+             if (nfp < 8) {
+                 f.fp[nfp++] = bits;
+@@ -365,6 +386,11 @@ FFIValue ffi_call_aapcs(void* func, const FFISignature* sig, const FFIArg* args)
+     result.i = 0;
+     int total = sig->nargs > FFI_MAX_ARGS ? FFI_MAX_ARGS : sig->nargs;
+ 
++    /* 变参调用统一走通用桩（Apple ARM64 压栈 + 全部平台 f32 默认参数提升） */
++    if (sig->fixed_args >= 0 && sig->fixed_args < total) {
++        return call_generic(func, sig, args, total);
++    }
++
+     /* 统计浮点和整数参数数量 */
+     int dcount = 0, icount = 0;
+     for (int i = 0; i < total; i++) {
+diff --git a/src/module/ffi/leno_ffi_linux.c b/src/module/ffi/leno_ffi_linux.c
+index 3723e3b59..f199430fe 100644
+--- a/src/module/ffi/leno_ffi_linux.c
++++ b/src/module/ffi/leno_ffi_linux.c
+@@ -210,14 +210,16 @@ static FFIValue call_generic(void* func, const FFISignature* sig, const FFIArg*
+ 
+     for (int i = 0; i < total; i++) {
+         FFIType t = args[i].type;
++        int is_vararg = (sig->fixed_args >= 0 && i >= sig->fixed_args);
+         if (is_float_type(t)) {
+             uint64_t bits = 0;
+-            if (t == FFI_TYPE_FLOAT) {
++            if (t == FFI_TYPE_FLOAT && !is_vararg) {
+                 /* f32：位模式放低 4 字节 ⇒ 桩里 movsd 加载后低 32 位仍是这个 float ✓ */
+                 float f = args[i].value.f;
+                 memcpy(&bits, &f, sizeof(float));
+             } else {
+-                memcpy(&bits, &args[i].value.d, sizeof(double));
++                double dv = (t == FFI_TYPE_FLOAT) ? (double)args[i].value.f : args[i].value.d;
++                memcpy(&bits, &dv, sizeof(double));
+             }
+             if (nfp < 8) fp[nfp++] = bits; else stk[nstk++] = bits;
+         } else {
+@@ -275,7 +277,7 @@ FFIValue ffi_call_sysv(void* func, const FFISignature* sig, const FFIArg* args)
+      *   且"取低 4 字节 + 写成 `.f`"这套约定只在桩里实现一次（见 call_generic 的收尾 ✓）
+      *   ⇒ 少一处要同步的读写约定，少一类"某条路径忘了转"的坑 ✓
+      *   （实测症状：f32 返回值**恒为 0** —— 前端读 `.f`，后端写的却是 `.d` ✓） */
+-    if (sig->ret_type == FFI_TYPE_FLOAT) {
++    if (sig->ret_type == FFI_TYPE_FLOAT || (sig->fixed_args >= 0 && sig->fixed_args < total)) {
+         return call_generic(func, sig, args, total);
+     }
+ 
+diff --git a/src/module/ffi/leno_ffi_win64.c b/src/module/ffi/leno_ffi_win64.c
+index 296033b46..a14c591ab 100644
+--- a/src/module/ffi/leno_ffi_win64.c
++++ b/src/module/ffi/leno_ffi_win64.c
+@@ -236,15 +236,17 @@ static FFIValue call_generic(void* func, const FFISignature* sig, const FFIArg*
+     for (int i = 0; i < total; i++) {
+         FFIType t = args[i].type;
+         int is_f = is_float_type(t);
++        int is_vararg = (sig->fixed_args >= 0 && i >= sig->fixed_args);
+         uint64_t v = 0;
+ 
+         if (is_f) {
+-            if (t == FFI_TYPE_FLOAT) {
++            if (t == FFI_TYPE_FLOAT && !is_vararg) {
+                 /* f32：位模式放低 4 字节 ⇒ 桩里 movsd 加载后低 32 位仍是这个 float ✓ */
+                 float fv = args[i].value.f;
+                 memcpy(&v, &fv, sizeof(float));
+             } else {
+-                memcpy(&v, &args[i].value.d, sizeof(double));
++                double dv = (t == FFI_TYPE_FLOAT) ? (double)args[i].value.f : args[i].value.d;
++                memcpy(&v, &dv, sizeof(double));
+             }
+         } else {
+             v = (t == FFI_TYPE_POINTER)
+@@ -253,7 +255,13 @@ static FFIValue call_generic(void* func, const FFISignature* sig, const FFIArg*
+         }
+ 
+         if (i < 4) {
+-            if (is_f) f.fp[i] = v; else f.gp[i] = v;
++            if (is_f) {
++                f.fp[i] = v;
++                /* Win64 x64 变参 ABI：浮点变参必须同时写入对应的整数与 XMM 寄存器 */
++                if (is_vararg) f.gp[i] = v;
++            } else {
++                f.gp[i] = v;
++            }
+         } else {
+             stk[nstk++] = v;
+         }
+@@ -307,7 +315,7 @@ FFIValue ffi_call_win64(void* func, const FFISignature* sig, const FFIArg* args)
+      *   而"取低 4 字节 + 写成 `.f`"这套约定只在桩里实现一次（见 call_generic 的收尾 ✓）
+      *   ⇒ 少一处要同步的读写约定，少一类"某条路径忘了转"的坑 ✓
+      *   （实测：走 C 路径时 f32 返回值恒为 0 ✗ —— 前端读 `.f`，写的是 `.d` ✓） */
+-    if (sig->ret_type == FFI_TYPE_FLOAT) {
++    if (sig->ret_type == FFI_TYPE_FLOAT || (sig->fixed_args >= 0 && sig->fixed_args < total)) {
+         return call_generic(func, sig, args, total);
+     }
+ 

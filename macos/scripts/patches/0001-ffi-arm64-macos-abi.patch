@@ -1,0 +1,534 @@
+From 9da5a45392dab20b39adc5093bd13db0588f733e Mon Sep 17 00:00:00 2001
+From: dadada98hu <369418436+dadada98hu@users.noreply.github.com>
+Date: Mon, 28 Dec 2026 14:33:24 +0800
+Subject: [PATCH] fix(ffi,modules): fix ARM64/macOS FFI ABI & callback
+ trampoline and add macOS dylib loaders
+
+---
+ .../LenoCrypto/lib/crypto_fast.leno           |  2 +
+ build/leno_module/LenoHw/lib/hw_native.leno   |  2 +
+ .../LenoImage/lib/image_native.leno           |  2 +
+ .../leno_module/LenoMusic/lib/music_core.leno |  2 +
+ build/leno_module/LenoQR/lib/qr_native.leno   |  2 +
+ build/leno_module/LenoSDL3/lib/sdl_core.leno  | 24 +++++-
+ .../LenoSDL3/lib/sdl_filedialog.leno          | 15 +++-
+ build/leno_module/LenoSDL3/lib/sdl_font.leno  | 15 +++-
+ .../LenoSqlite/lib/sqlite3_core.leno          | 15 ++++
+ .../leno_module/LenoWeb/lib/web_charset.leno  | 17 ++++-
+ .../LenoWeb/lib/web_curl_core.leno            | 13 ++++
+ build/leno_module/LenoZlib/lib/Zlib.leno      |  2 +
+ src/module/ffi/ffi.c                          | 33 ++++++--
+ src/module/ffi/leno_ffi_arm64.c               | 76 +++++++++++++++++--
+ 14 files changed, 201 insertions(+), 19 deletions(-)
+
+diff --git a/build/leno_module/LenoCrypto/lib/crypto_fast.leno b/build/leno_module/LenoCrypto/lib/crypto_fast.leno
+index 8bfa392f3..d6e9e7307 100644
+--- a/build/leno_module/LenoCrypto/lib/crypto_fast.leno
++++ b/build/leno_module/LenoCrypto/lib/crypto_fast.leno
+@@ -73,11 +73,13 @@ thread_local var g_why = ""
+ 
+ func _rel(): string {
+     if _os() == "windows" { return "win/crypto_native.dll" }
++    if _os() == "macos"   { return "mac/crypto_native.dylib" }
+     return "linux/crypto_native.so"
+ }
+ 
+ func _bare(): string {
+     if _os() == "windows" { return "crypto_native.dll" }
++    if _os() == "macos"   { return "crypto_native.dylib" }
+     return "crypto_native.so"
+ }
+ 
+diff --git a/build/leno_module/LenoHw/lib/hw_native.leno b/build/leno_module/LenoHw/lib/hw_native.leno
+index 67ec00c2e..56ed4c261 100644
+--- a/build/leno_module/LenoHw/lib/hw_native.leno
++++ b/build/leno_module/LenoHw/lib/hw_native.leno
+@@ -76,11 +76,13 @@ export var NO_TEMP = -1000.0
+ // 兜底裸文件名（打包后库被复制到 exe 同目录时走这条，子目录前缀会被剥掉）
+ export func lib_name(): string {
+     if _os() == "windows" { return "win/hwcore.dll" }
++    if _os() == "macos"   { return "mac/libhwcore.dylib" }
+     return "linux/libhwcore.so"
+ }
+ 
+ export func bare_name(): string {
+     if _os() == "windows" { return "hwcore.dll" }
++    if _os() == "macos"   { return "libhwcore.dylib" }
+     return "libhwcore.so"
+ }
+ 
+diff --git a/build/leno_module/LenoImage/lib/image_native.leno b/build/leno_module/LenoImage/lib/image_native.leno
+index 265b67216..8c8b72d57 100644
+--- a/build/leno_module/LenoImage/lib/image_native.leno
++++ b/build/leno_module/LenoImage/lib/image_native.leno
+@@ -57,11 +57,13 @@ var g_why = ""
+ 
+ func _rel(): string {
+     if _os() == "windows" { return "win/image_native.dll" }
++    if _os() == "macos"   { return "mac/image_native.dylib" }
+     return "linux/image_native.so"
+ }
+ 
+ func _bare(): string {
+     if _os() == "windows" { return "image_native.dll" }
++    if _os() == "macos"   { return "image_native.dylib" }
+     return "image_native.so"
+ }
+ 
+diff --git a/build/leno_module/LenoMusic/lib/music_core.leno b/build/leno_module/LenoMusic/lib/music_core.leno
+index dc2a21663..522cc0ff9 100644
+--- a/build/leno_module/LenoMusic/lib/music_core.leno
++++ b/build/leno_module/LenoMusic/lib/music_core.leno
+@@ -100,6 +100,7 @@ miniaudio g_lib = null
+ // 导出：诊断用（和 LenoQR 的 lib_name() 一个用途 —— 打印"到底会去哪儿找库"）
+ export func rel_path(): string {
+     if _os() == "windows" { return "win/miniaudio.dll" }
++    if _os() == "macos"   { return "mac/miniaudio.dylib" }
+     if _os() == "android" { return "android/" + abi_dir() + "/libminiaudio.so" }
+     return "linux/miniaudio.so"
+ }
+@@ -108,6 +109,7 @@ export func rel_path(): string {
+ //   basename，子目录前缀会被剥掉）⇒ 那种场景下没有平台子目录可拼，只能按纯名字找。
+ export func bare_name(): string {
+     if _os() == "windows" { return "miniaudio.dll" }
++    if _os() == "macos"   { return "miniaudio.dylib" }
+     if _os() == "android" { return "libminiaudio.so" }
+     return "miniaudio.so"
+ }
+diff --git a/build/leno_module/LenoQR/lib/qr_native.leno b/build/leno_module/LenoQR/lib/qr_native.leno
+index 4c78c1293..397724245 100644
+--- a/build/leno_module/LenoQR/lib/qr_native.leno
++++ b/build/leno_module/LenoQR/lib/qr_native.leno
+@@ -46,6 +46,7 @@ export var ERR_NO_LIB = -100
+ // 加载失败时的兜底顺序见 lib()：子目录路径 → 裸文件名（打包后库被复制到 exe 同目录）。
+ export func lib_name(): string {
+     if _os() == "windows" { return "win/quirc.dll" }
++    if _os() == "macos"   { return "mac/quirc.dylib" }
+     if _os() == "android" { return "android/" + abi_dir() + "/libquirc.so" }
+     return "linux/quirc.so"
+ }
+@@ -54,6 +55,7 @@ export func lib_name(): string {
+ //   basename，子目录前缀会被剥掉）⇒ 那种场景下没有平台子目录可拼，只能按纯名字找。
+ export func bare_name(): string {
+     if _os() == "windows" { return "quirc.dll" }
++    if _os() == "macos"   { return "quirc.dylib" }
+     if _os() == "android" { return "libquirc.so" }
+     return "quirc.so"
+ }
+diff --git a/build/leno_module/LenoSDL3/lib/sdl_core.leno b/build/leno_module/LenoSDL3/lib/sdl_core.leno
+index 6421ed101..5638bd81e 100644
+--- a/build/leno_module/LenoSDL3/lib/sdl_core.leno
++++ b/build/leno_module/LenoSDL3/lib/sdl_core.leno
+@@ -574,9 +574,10 @@ export const SDL_Color_SIZE  = 4
+ // 只导出"算路径"的小函数、不导出"加载库"的函数：clib 类型的返回值不能作函数返回类型
+ //   （会被当成 struct），所以每个库仍由各自的 lib() 自己 ffi.load。
+ 
+-// 库所在的平台子目录：win / linux / android/<abi>
++// 库所在的平台子目录：win / mac / linux / android/<abi>
+ export func libDir(): string {
+     if _os() == "windows" { return "win" }
++    if _os() == "macos"   { return "mac" }
+     if _os() == "android" { return "android/" + abiDir() }
+     return "linux"
+ }
+@@ -585,6 +586,7 @@ export func libDir(): string {
+ // libwebp 系列命名不规则（libwebp-7.dll vs libwebp.so.7），用 libDir() 自己拼。
+ export func libPath(string base): string {
+     if _os() == "windows" { return "win/" + base + ".dll" }
++    if _os() == "macos"   { return "mac/" + base + ".dylib" }
+     if _os() == "android" { return "android/" + abiDir() + "/lib" + base + ".so" }
+     return "linux/" + base + ".so"
+ }
+@@ -593,6 +595,7 @@ export func libPath(string base): string {
+ //   basename，子目录前缀会被剥掉）⇒ 那种场景下没有平台子目录可拼，只能按纯名字找。
+ export func libBare(string base): string {
+     if _os() == "windows" { return base + ".dll" }
++    if _os() == "macos"   { return base + ".dylib" }
+     if _os() == "android" { return "lib" + base + ".so" }
+     return base + ".so"
+ }
+@@ -610,10 +613,23 @@ sdl3 g_lib = null
+ 
+ export func lib(): sdl3 {
+     if g_lib == null {
+-        // 1) 平台子目录（lib/win、lib/linux、lib/android/<abi>）
+-        // 2) 兜底裸名（打包后库被复制到 exe 同目录）
++        // 1) 平台子目录（lib/win、lib/mac、lib/linux、lib/android/<abi>）
++        // 2) 兜底裸名（打包后库被复制到 exe 同目录）；macOS 额外兜底系统/Homebrew libSDL3.dylib
+         try { g_lib = ffi.load(libPath("SDL3")) }
+-        catch e { g_lib = ffi.load(libBare("SDL3")) }
++        catch e {
++            if _os() == "macos" {
++                try { g_lib = ffi.load(libBare("SDL3")) }
++                catch e2 {
++                    try { g_lib = ffi.load("libSDL3.dylib") }
++                    catch e3 {
++                        try { g_lib = ffi.load("/opt/homebrew/lib/libSDL3.dylib") }
++                        catch e4 { g_lib = ffi.load("/usr/local/lib/libSDL3.dylib") }
++                    }
++                }
++            } else {
++                g_lib = ffi.load(libBare("SDL3"))
++            }
++        }
+     }
+     return g_lib
+ }
+diff --git a/build/leno_module/LenoSDL3/lib/sdl_filedialog.leno b/build/leno_module/LenoSDL3/lib/sdl_filedialog.leno
+index 6eefab22e..16b5574f7 100644
+--- a/build/leno_module/LenoSDL3/lib/sdl_filedialog.leno
++++ b/build/leno_module/LenoSDL3/lib/sdl_filedialog.leno
+@@ -77,7 +77,20 @@ func _ensureLib(): sdl3dlg {
+         // 兜底裸名（打包后库被复制到 exe 同目录）。
+         // 2026-11-19 起库文件按平台分目录存放 ⇒ 原来的裸名 "SDL3.dll" 已经找不到文件了。
+         try { _lib = ffi.load(core.libPath("SDL3")) }
+-        catch e { _lib = ffi.load(core.libBare("SDL3")) }
++        catch e {
++            if _os() == "macos" {
++                try { _lib = ffi.load(core.libBare("SDL3")) }
++                catch e2 {
++                    try { _lib = ffi.load("libSDL3.dylib") }
++                    catch e3 {
++                        try { _lib = ffi.load("/opt/homebrew/lib/libSDL3.dylib") }
++                        catch e4 { _lib = ffi.load("/usr/local/lib/libSDL3.dylib") }
++                    }
++                }
++            } else {
++                _lib = ffi.load(core.libBare("SDL3"))
++            }
++        }
+     }
+     return _lib
+ }
+diff --git a/build/leno_module/LenoSDL3/lib/sdl_font.leno b/build/leno_module/LenoSDL3/lib/sdl_font.leno
+index b027a3a67..e3a102751 100644
+--- a/build/leno_module/LenoSDL3/lib/sdl_font.leno
++++ b/build/leno_module/LenoSDL3/lib/sdl_font.leno
+@@ -55,7 +55,20 @@ export func ttfLib(): sdl3_ttf {
+         // 兜底裸名（打包后库被复制到 exe 同目录）。
+         // 路径算法统一由 sdl_core 提供 —— 别在这里重写一份，四处各写一份迟早走岔。
+         try { g_ttf = ffi.load(core.libPath("SDL3_ttf")) }
+-        catch e { g_ttf = ffi.load(core.libBare("SDL3_ttf")) }
++        catch e {
++            if _os() == "macos" {
++                try { g_ttf = ffi.load(core.libBare("SDL3_ttf")) }
++                catch e2 {
++                    try { g_ttf = ffi.load("libSDL3_ttf.dylib") }
++                    catch e3 {
++                        try { g_ttf = ffi.load("/opt/homebrew/lib/libSDL3_ttf.dylib") }
++                        catch e4 { g_ttf = ffi.load("/usr/local/lib/libSDL3_ttf.dylib") }
++                    }
++                }
++            } else {
++                g_ttf = ffi.load(core.libBare("SDL3_ttf"))
++            }
++        }
+     }
+     return g_ttf
+ }
+diff --git a/build/leno_module/LenoSqlite/lib/sqlite3_core.leno b/build/leno_module/LenoSqlite/lib/sqlite3_core.leno
+index 9244912a7..490b7f8ce 100644
+--- a/build/leno_module/LenoSqlite/lib/sqlite3_core.leno
++++ b/build/leno_module/LenoSqlite/lib/sqlite3_core.leno
+@@ -206,6 +206,21 @@ export func lib(): sqlite3 {
+                     g_lib = ffi.load("libsqlite3.so")
+                 }
+             }
++            case "macos" {
++                try {
++                    g_lib = ffi.load("mac/sqlite3.dylib")
++                } catch e1 {
++                    try {
++                        g_lib = ffi.load("sqlite3.dylib")
++                    } catch e2 {
++                        try {
++                            g_lib = ffi.load("libsqlite3.dylib")
++                        } catch e3 {
++                            g_lib = ffi.load("/usr/lib/libsqlite3.dylib")
++                        }
++                    }
++                }
++            }
+             default {
+                 // POSIX 桌面：模块自带 → 旧布局 → 系统 soname → 系统链接名
+                 try {
+diff --git a/build/leno_module/LenoWeb/lib/web_charset.leno b/build/leno_module/LenoWeb/lib/web_charset.leno
+index 7989f4aeb..7de02d0ae 100644
+--- a/build/leno_module/LenoWeb/lib/web_charset.leno
++++ b/build/leno_module/LenoWeb/lib/web_charset.leno
+@@ -57,10 +57,25 @@ func _k32Lib(): k32_charset {
+ }
+ 
+ func _iconvLib(): iconv_charset {
++    if _os() == "macos" {
++        try {
++            return ffi.load("libiconv.2.dylib")
++        } catch e1 {
++            try {
++                return ffi.load("/usr/lib/libiconv.2.dylib")
++            } catch e2 {
++                try {
++                    return ffi.load("libiconv.dylib")
++                } catch e3 {
++                    return null
++                }
++            }
++        }
++    }
+     try {
+         return ffi.load("libc.so.6")
+     } catch e {
+-        // macOS / musl 等
++        // musl 等
+         try {
+             return ffi.load("libiconv.so")
+         } catch e2 {
+diff --git a/build/leno_module/LenoWeb/lib/web_curl_core.leno b/build/leno_module/LenoWeb/lib/web_curl_core.leno
+index 245844349..a45801f97 100644
+--- a/build/leno_module/LenoWeb/lib/web_curl_core.leno
++++ b/build/leno_module/LenoWeb/lib/web_curl_core.leno
+@@ -378,6 +378,19 @@ export func lib(): curl {
+                     catch e2 { g_lib = ffi.load("libcurl.so.4") }
+                 }
+             }
++            case "macos" {
++                try { g_lib = ffi.load("mac/libcurl.dylib") }
++                catch e1 {
++                    try { g_lib = ffi.load("libcurl.dylib") }
++                    catch e2 {
++                        try { g_lib = ffi.load("libcurl.4.dylib") }
++                        catch e3 {
++                            try { g_lib = ffi.load("/usr/lib/libcurl.4.dylib") }
++                            catch e4 { g_lib = ffi.load("/opt/homebrew/opt/curl/lib/libcurl.4.dylib") }
++                        }
++                    }
++                }
++            }
+             default {
+                 try { g_lib = ffi.load("linux/libcurl.so") }
+                 catch e1 {
+diff --git a/build/leno_module/LenoZlib/lib/Zlib.leno b/build/leno_module/LenoZlib/lib/Zlib.leno
+index 3d7b00b04..69a750884 100644
+--- a/build/leno_module/LenoZlib/lib/Zlib.leno
++++ b/build/leno_module/LenoZlib/lib/Zlib.leno
+@@ -28,11 +28,13 @@ thread_local var g_why = ""
+ 
+ func _rel(): string {
+     if _os() == "windows" { return "win/zlib_native.dll" }
++    if _os() == "macos"   { return "mac/zlib_native.dylib" }
+     return "linux/zlib_native.so"
+ }
+ 
+ func _bare(): string {
+     if _os() == "windows" { return "zlib_native.dll" }
++    if _os() == "macos"   { return "zlib_native.dylib" }
+     return "zlib_native.so"
+ }
+ 
+diff --git a/src/module/ffi/ffi.c b/src/module/ffi/ffi.c
+index 782b23d5e..6e9fd42af 100644
+--- a/src/module/ffi/ffi.c
++++ b/src/module/ffi/ffi.c
+@@ -3423,6 +3423,8 @@ static Value ffi_pump_callbacks_func(int argc, Value* args) {
+ #ifdef _WIN32
+ #include <windows.h>
+ 
++#define CALLBACK_TRAMPOLINE_SIZE 512
++
+ static void* alloc_executable_memory(size_t size) {
+     return VirtualAlloc(NULL, size, MEM_COMMIT | MEM_RESERVE, PAGE_EXECUTE_READWRITE);
+ }
+@@ -3433,10 +3435,20 @@ static void free_executable_memory(void* ptr, size_t size) {
+ }
+ #else
+ #include <sys/mman.h>
++#if defined(__APPLE__)
++#include <libkern/OSCacheControl.h>
++#include <pthread.h>
++#endif
++
++#define CALLBACK_TRAMPOLINE_SIZE 512
+ 
+ static void* alloc_executable_memory(size_t size) {
++    int flags = MAP_PRIVATE | MAP_ANONYMOUS;
++#if defined(__APPLE__) && defined(MAP_JIT)
++    flags |= MAP_JIT;
++#endif
+     void* ptr = mmap(NULL, size, PROT_EXEC | PROT_READ | PROT_WRITE,
+-                     MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
++                     flags, -1, 0);
+     return (ptr == MAP_FAILED) ? NULL : ptr;
+ }
+ 
+@@ -3452,7 +3464,7 @@ void ffi_callback_free_resources(Object* obj) {
+      *   早已被别的线程复用，无条件 release 会把**活槽**清掉 ⇒ C 库回调返回 0（curl 23）。 */
+     callback_registry_release_if_owned(cb->callback_id, cb->trampoline);
+     if (cb->trampoline) {
+-        free_executable_memory(cb->trampoline, 256);
++        free_executable_memory(cb->trampoline, CALLBACK_TRAMPOLINE_SIZE);
+         cb->trampoline = NULL;
+     }
+     if (cb->sig) {
+@@ -3462,9 +3474,13 @@ void ffi_callback_free_resources(Object* obj) {
+ }
+ 
+ static void* create_callback_trampoline(int cb_id, FFIType ret_type) {
+-    uint8_t* code = (uint8_t*)alloc_executable_memory(512);
++    uint8_t* code = (uint8_t*)alloc_executable_memory(CALLBACK_TRAMPOLINE_SIZE);
+     if (!code) return NULL;
+ 
++#if defined(__APPLE__) && (defined(__arm64__) || defined(__aarch64__))
++    pthread_jit_write_protect_np(0);
++#endif
++
+     int pos = 0;
+ 
+ #if defined(__arm64__) || defined(__aarch64__)
+@@ -3577,7 +3593,7 @@ static void* create_callback_trampoline(int cb_id, FFIType ret_type) {
+     // add sp, sp, #128  (deallocate CallbackRegState)
+     EMIT32(0x910203FF);
+     // ldp x29, x30, [sp], #16  (pop fp, lr; SP += 16)
+-    EMIT32(0xA8D07BFD);
++    EMIT32(0xA8C17BFD);
+     // ret  (return via x30)
+     EMIT32(0xD65F03C0);
+ 
+@@ -3756,6 +3772,13 @@ static void* create_callback_trampoline(int cb_id, FFIType ret_type) {
+     code[pos++] = 0xC3;
+ #endif
+ 
++#if defined(__APPLE__) && (defined(__arm64__) || defined(__aarch64__))
++    pthread_jit_write_protect_np(1);
++    sys_icache_invalidate(code, (size_t)pos);
++#elif defined(__arm64__) || defined(__aarch64__)
++    __builtin___clear_cache((char*)code, (char*)code + pos);
++#endif
++
+     return (void*)code;
+ }
+ 
+@@ -3827,7 +3850,7 @@ Value ffi_callback_create_with_sig(Value func_val, int ret_type, int param_count
+     if (!cb) {
+         callback_registry_release(cb_id);
+         free(sig);
+-        free_executable_memory(trampoline, 256);
++        free_executable_memory(trampoline, CALLBACK_TRAMPOLINE_SIZE);
+         native_throw_error("内存不足");
+         return val_null();
+     }
+diff --git a/src/module/ffi/leno_ffi_arm64.c b/src/module/ffi/leno_ffi_arm64.c
+index 96686ce99..c36ca4c96 100644
+--- a/src/module/ffi/leno_ffi_arm64.c
++++ b/src/module/ffi/leno_ffi_arm64.c
+@@ -153,10 +153,10 @@ __asm__(
+     "    blr x20\n"
+     "    str x0, [x19, #152]\n"                          /* ret_i = X0 */
+     "    str d0, [x19, #160]\n"                          /* ret_d = V0 低 8 字节 */
+-    "    mov sp, x29\n"                                  /* 丢弃栈参数，回到保存寄存器处 */
+-    "    ldp x19, x20, [sp], #16\n"
+-    "    ldp x21, x22, [sp], #16\n"
++    "    sub sp, x29, #48\n"                             /* 丢弃栈参数，回到保存寄存器处 (x23/x24) */
+     "    ldp x23, x24, [sp], #16\n"
++    "    ldp x21, x22, [sp], #16\n"
++    "    ldp x19, x20, [sp], #16\n"
+     "    ldp x29, x30, [sp], #16\n"
+     "    ret\n"
+ );
+@@ -257,6 +257,15 @@ static FFIValue call_generic(void* func, const FFISignature* sig, const FFIArg*
+     memset(stk, 0, sizeof(stk));
+     f.fn = func;
+ 
++#ifdef __APPLE__
++    /* Apple ARM64 (Darwin) ABI：栈上溢出参数按自身自然大小与对齐紧凑排布
++     * （例如 i32/f32 占 4 字节而非标准 AAPCS64 的 8 字节槽），最终整体向上取整
++     * 为 8 字节字并由汇编桩保持 16 字节 SP 对齐。 */
++    uint8_t stk_bytes[FFI_MAX_ARGS * 8];
++    size_t stk_off = 0;
++    memset(stk_bytes, 0, sizeof(stk_bytes));
++#endif
++
+     for (int i = 0; i < total; i++) {
+         FFIType t = args[i].type;
+         if (is_float_type(t)) {
+@@ -268,15 +277,62 @@ static FFIValue call_generic(void* func, const FFISignature* sig, const FFIArg*
+             } else {
+                 memcpy(&bits, &args[i].value.d, sizeof(double));
+             }
+-            if (nfp < 8) f.fp[nfp++] = bits; else stk[nstk++] = bits;
++            if (nfp < 8) {
++                f.fp[nfp++] = bits;
++            } else {
++#ifdef __APPLE__
++                size_t sz = (t == FFI_TYPE_FLOAT) ? 4 : 8;
++                stk_off = (stk_off + sz - 1) & ~(sz - 1);
++                memcpy(stk_bytes + stk_off, &bits, sz);
++                stk_off += sz;
++#else
++                stk[nstk++] = bits;
++#endif
++            }
+         } else {
+             uint64_t v = (t == FFI_TYPE_POINTER)
+                        ? (uint64_t)(intptr_t)args[i].value.p
+                        : (uint64_t)args[i].value.i;
+-            if (ngp < 8) f.gp[ngp++] = v; else stk[nstk++] = v;
++            if (ngp < 8) {
++                f.gp[ngp++] = v;
++            } else {
++#ifdef __APPLE__
++                size_t sz = 8;
++                switch (t) {
++                    case FFI_TYPE_INT8:
++                    case FFI_TYPE_UINT8:
++                    case FFI_TYPE_BOOL:
++                        sz = 1;
++                        break;
++                    case FFI_TYPE_INT16:
++                    case FFI_TYPE_UINT16:
++                        sz = 2;
++                        break;
++                    case FFI_TYPE_INT32:
++                    case FFI_TYPE_UINT32:
++                        sz = 4;
++                        break;
++                    default:
++                        sz = 8;
++                        break;
++                }
++                stk_off = (stk_off + sz - 1) & ~(sz - 1);
++                memcpy(stk_bytes + stk_off, &v, sz);
++                stk_off += sz;
++#else
++                stk[nstk++] = v;
++#endif
++            }
+         }
+     }
+ 
++#ifdef __APPLE__
++    if (stk_off > 0) {
++        nstk = (int)((stk_off + 7) / 8);
++        memcpy(stk, stk_bytes, (size_t)nstk * 8);
++    }
++#endif
++
+     f.stk = stk;
+     f.nstk = (int64_t)nstk;
+     leno_aapcs_call(&f);
+@@ -329,8 +385,14 @@ FFIValue ffi_call_aapcs(void* func, const FFISignature* sig, const FFIArg* args)
+     /* ===== 路径 1: 纯整数/指针参数 ===== */
+     if (dcount == 0) {
+         /* ⚠ "整数参数 + 浮点返回"这一支的老 switch 只枚举了 0~4 个参数，5 个以上
+-         *   **静默返回 0** ✗ ⇒ 参数多于 4 个时交给通用桩 ✓ */
+-        if (!(ret_is_float && total > 4)) {
++         *   **静默返回 0** ✗ ⇒ 参数多于 4 个时交给通用桩 ✓
++         *   Apple ARM64 下 >8 个整数参数会溢出到栈，窄整型按自然宽度紧凑排布，
++         *   不能走固定 int64_t 形参的 call_pure_int，同样交给通用桩按真实类型打包 ✓ */
++        int force_generic = (ret_is_float && total > 4);
++#ifdef __APPLE__
++        if (total > 8) force_generic = 1;
++#endif
++        if (!force_generic) {
+             int64_t iargs[FFI_MAX_ARGS];
+             for (int i = 0; i < total; i++) {
+                 if (args[i].type == FFI_TYPE_POINTER)

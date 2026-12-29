@@ -16,7 +16,19 @@ def sources(name):
     ]
 
 
-common = sources("core") + ["src/module/ffi/leno_ffi_linux.c"]
+import platform
+
+
+def ffi_source():
+    # 与 LenoLang build.sh 一致：arm64 走 AAPCS64 实现，x86_64 走 System V 实现
+    return (
+        "src/module/ffi/leno_ffi_arm64.c"
+        if platform.machine() in ("arm64", "aarch64")
+        else "src/module/ffi/leno_ffi_linux.c"
+    )
+
+
+common = sources("core") + [ffi_source()]
 
 
 def compile_one(item):
@@ -27,7 +39,7 @@ def compile_one(item):
             "xcrun",
             "clang",
             "-arch",
-            "x86_64",
+            "arm64",
             "-O2",
             "-std=c99",
             "-Wno-typedef-redefinition",
@@ -59,7 +71,7 @@ with ThreadPoolExecutor(max_workers=min(7, os.cpu_count() or 2)) as pool:
                 "xcrun",
                 "clang",
                 "-arch",
-                "x86_64",
+                "arm64",
                 "-o",
                 "build/" + target,
                 *objects,

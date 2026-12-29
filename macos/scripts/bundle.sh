@@ -40,7 +40,7 @@ cp work/app/LenoMusicTemplate{,@2x}.png "$res/"
 [[ $(plutil -extract CFBundleIconFile raw "$tree/Info.plist") == LenoMusic.icns ]]
 cmp assets/LenoMusic.icns "$res/LenoMusic.icns"
 for f in "$lib/"*.dylib "$tree/MacOS/LenoMusic"; do
-    lipo "$f" -verify_arch x86_64
+    lipo "$f" -verify_arch arm64
     otool -L "$f"
     otool -L "$f" | awk 'NR > 1 && $1 !~ /^(@loader_path\/|@rpath\/|\/usr\/lib\/|\/System\/Library\/)/ {print "未知外部库", $1; exit 1}'
     codesign --force --sign - --timestamp=none "$f"
