@@ -366,6 +366,52 @@ export struct SearchPage {
         return strings.to_lower(fmtBox.get_selected_text())
     }
 
+    // 临时诊断（DFMT 自检 ✓ 跑完可删）：下拉的 items/enabled/选中/开合/矩形/结果数 一次打全
+    // 搜索框文字变化的统一处理（Edit 的 on_change 与程序化填词都走它 ✓）
+    func kw_did_change() {
+        // ★ 2026-12-29：输入完就激活格式下拉（预选项 ✓ 见 set_fmt_items_standard 注释 ✓）——
+        //   没搜过（keptRows 空）且没在搜时：有关键词 ⇒ 给常规格式列表并启用；清空 ⇒ 回初始灰态 ✓
+        string kw0 = keywordEdit.get_text().trim()
+        if not searching and keptRows.len() == 0 {
+            if kw0 != "" {
+                if fmtBox.items.len() <= 1 { set_fmt_items_standard() }
+            } else {
+                fmtProg = true
+                fmtBox.set_items(["全部格式"])
+                fmtBox.set_selected(0)
+                fmtBox.set_enabled(false)
+                on_fmt_changed()
+                fmtProg = false
+                SDL3.markFrameRedraw()
+            }
+        }
+        if not instantEnabled { return }
+        string kw = keywordEdit.get_text().trim()
+        if kw == "" { instantKw = "" }
+        else { instantKw = kw; instantAt = _int(times.ms()) }
+    }
+
+    // 临时诊断（DFMT=3 自检 ✓）：程序化填词 + 手动走同一条 on_change 逻辑
+    func dbg_kw(string k) {
+        keywordEdit.set_text(k)
+        kw_did_change()
+    }
+
+    func dbg_fmt(): string {
+        return "items=" + _str(fmtBox.items.len()) + " enabled=" + _str(fmtBox.enabled)
+              + " selected=" + _str(fmtBox.get_selected()) + " text=" + fmtBox.get_selected_text()
+              + " open=" + _str(fmtBox.isOpen())
+              + " rect=" + _str(_int(fmtBox.get_x())) + "," + _str(_int(fmtBox.get_y()))
+              + " " + _str(_int(fmtBox.get_w())) + "x" + _str(_int(fmtBox.get_h()))
+              + " songs=" + _str(songs.len())
+    }
+    func dbg_fmt_x(): float { return fmtBox.get_x() }
+    func dbg_fmt_y(): float { return fmtBox.get_y() }
+    func dbg_fmt_w(): float { return fmtBox.get_w() }
+    func dbg_fmt_h(): float { return fmtBox.get_h() }
+    func dbg_searching(): bool { return searching }
+    func dbg_songs(): int { return songs.len() }
+
     // 这一行符合当前过滤吗 ✓（没给扩展名的行算"未知" ⇒ 只有"全部"才放行 ✓）
     func fmt_ok(Array[string] row): bool {
         string want = fmt_want()
@@ -379,11 +425,35 @@ export struct SearchPage {
 
     // 下拉框选项 = 「全部格式」+ **搜到的**那些扩展名（去重 + 插入排序 ✓，几条而已）
     //   ⚠ `set_selected` **会触发 on_change**（sdl_combobox:177 ✓）⇒ 处理函数必须是幂等的 ✓
+    // ★ 2026-12-29：搜索框输入完（还没搜）就给格式下拉"预选项"并启用 ——
+    //   用户可以先选好格式再点搜索（选中项进 fmtPref，结果出来自动按它过滤 ✓）。
+    //   只在**还没有任何结果**时这样干；搜过之后下拉显示的是真实搜到的格式，别覆盖 ✓
+    func set_fmt_items_standard() {
+        Array[string] its = ["全部格式", "aac", "ape", "flac", "m4a", "mp3", "wav"]
+        fmtProg = true
+        fmtBox.set_items(its)
+        int want = 0
+        int i = 0
+        while i < its.len() {                  // 上次选过的格式自动带回 ✓
+            if fmtPref != "" and its[i] == fmtPref { want = i }
+            i = i + 1
+        }
+        fmtBox.set_selected(want)
+        fmtBox.set_enabled(true)
+        on_fmt_changed()
+        fmtProg = false
+        SDL3.markFrameRedraw()
+    }
+
     func refresh_fmt_items() {
         Array[string] exts = []
         // ★ 选项要来自**全部候选**（base_rows），不是当前已过滤的 songs ——
         //   否则选了 mp3 之后下拉里就只剩 mp3，想换 flac 都换不回去 ✗
+        //   ★ 2026-12-29：**搜索中也刷新**（阶段 A 行一上屏就给选项）——
+        //     原来只在 finish_search 刷一次，而阶段 B（逐首取直链）动辄十几秒：
+        //     用户看到结果就想选格式，下拉却还是灰的、点了没反应 ⇒ "格式选择不起作用" ✗
         Array[Array[string]] cand = base_rows()
+        if searching and searchRowsA.len() > 0 { cand = searchRowsA }
         for cand to s {
             string e = "未知"
             string ex = srow.rowext(s)              // ★ 2026-11-10：同上，走存取函数
@@ -439,14 +509,24 @@ export struct SearchPage {
         // 格式变了 ⇒ 表格/播放队列跟着只留这一种（与下载同一口径 ✓）
         if not searching and base_rows().len() > 0 {
             apply_visibility()
+        } eif searching and searchRowsA.len() > 0 {
+            // ★ 2026-12-29：搜索中改选 ⇒ 已上屏的行**立即**按新格式过滤（别等下一批/收尾 ✗）
+            Array[Array[string]] keptM = []
+            for searchRowsA to rM { if fmt_ok(rM) { keptM.add(rM) } }
+            songs = keptM
+            fill_table()
+            update_count()
+            SDL3.markFrameRedraw()
         }
         if want == "" {
-            stateLbl.set_text("格式：全部 —— 勾选的都会下")
+            // ★ 2026-12-29：搜索中**别抢状态栏**（那里在报"已搜到 N 首/正在取直链" ✓）——
+            //   反馈走 countLbl 那行的"只要 flac：符合 X 首"（update_count ✓）与按钮 tip ✓
+            if not searching { stateLbl.set_text("格式：全部 —— 勾选的都会下") }
         } else {
             int n = 0
             Array[Array[string]] all0 = base_rows()
             for all0 to s { if fmt_ok(s) { n = n + 1 } }
-            stateLbl.set_text("格式：只要 " + want + " —— 搜到的 " + _str(all0.len()) + " 首里有 " + _str(n) + " 首")
+            if not searching { stateLbl.set_text("格式：只要 " + want + " —— 搜到的 " + _str(all0.len()) + " 首里有 " + _str(n) + " 首") }
         }
         // 批量按钮的提示也跟着走（用户不用去猜过滤还在不在 ✓）
         string what = if want == "" then "全部格式" else want
@@ -579,9 +659,17 @@ export struct SearchPage {
         if changed and searchRowsA.len() != shownA {
             shownA = searchRowsA.len()
             songs = searchRowsA              // ★ 先让表格有东西（不等直链/大小 ✓）
+            // ★ 2026-12-29：搜索前预选了格式 ⇒ 阶段 A 行也按它过滤（选了 flac 就只看得到 flac ✓）
+            string fwA = fmt_want()
+            if fwA != "" {
+                Array[Array[string]] keptA = []
+                for songs to rA { if fmt_ok(rA) { keptA.add(rA) } }
+                songs = keptA
+            }
             fill_table()
             update_count()
-            stateLbl.set_text("已搜到 " + _str(songs.len()) + " 首，正在等其余音源…")
+            refresh_fmt_items()              // ★ 2026-12-29：边搜边给格式选项（别让下拉灰着十几秒 ✗）
+            stateLbl.set_text("已搜到 " + _str(searchRowsA.len()) + " 首，正在等其余音源…")
             SDL3.markFrameRedraw()
         }
     }
@@ -930,12 +1018,11 @@ export struct SearchPage {
         //   （tick 里停手 600ms 后自动搜）；关时直接返回，只按回车/按钮起搜 ✓
         //   删空只取消待搜、不清现有结果（方便改词重打）。set_text 不触发 on_change，
         //   程序化填词（右键"搜索这首歌"/自检）不会误触发。
-        keywordEdit.on_change(func() {
-            if not instantEnabled { return }
-            string kw = keywordEdit.get_text().trim()
-            if kw == "" { instantKw = "" }
-            else { instantKw = kw; instantAt = _int(times.ms()) }
-        })
+        //   ★ 2026-12-29（用户反馈"输入完毕还没按搜索按钮就开始了"）：中文输入法**回车/空格提交候选**
+        //     的 keyDown 会传进应用 ⇒ 误触发 on_enter（框架层已修：Edit 感知 TEXT_EDITING 组词态 ✗✗
+        //     见 sdl_edit.leno / sdl_window.leno —— 这里不再需要防抖兜底 ✓）
+        keywordEdit.on_change(func() { kw_did_change() })
+        keywordEdit.on_enter(func() { on_search() })
         row1.add(keywordEdit, {grow: 1, shrink: 1, align: 3})
         btnSearch = SDL3.createButton({w: 90, h: 34, text: "搜索", type: "primary", font_size: 15})
         btnSearch.set_tip("按勾选的音源搜索（当前只有酷我可用）")
@@ -1069,7 +1156,7 @@ export struct SearchPage {
         row.add(SDL3.createLabel({text: "筛选", font_size: 13}), {grow: 0, shrink: 0, align: 1})
         filterEdit = SDL3.createEdit({w: 320, h: 28, font_size: 12,
             placeholder: "输入歌名 / 歌手 / 专辑…",
-            bg_color: #FFFFFFFF, border: true, border_color: #C9CDD6FF,
+            bg_color: #232332FF, border: true, border_color: #5A5F6EFF,
             tip: "按歌名 / 歌手 / 专辑过滤；空格分隔多个词（都要命中）；可写 歌手:周杰伦、专辑:xxx、歌名:xxx"})
         filterReady = true
         filterEdit.on_change(func() { refill_keep_checks() })

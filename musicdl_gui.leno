@@ -918,23 +918,21 @@ struct MusicDlApp {
             // ★ 标题前的应用图标（2026-10-07 新增）：只有文字时标题前面空一块、观感差 ✗
             //   与文字**整体**居中/左对齐，尺寸比窗口按钮图标略大一点（18 vs 16 ✓）
             title_icon: iconApp, title_icon_size: 20,
-            // ★ 浅灰标题栏（2026-10-09 改 ✓）：标题栏**默认配色是深色**（#262830），
-            //   而本应用整体是浅色（页面 #F0F0F5 / 页签 #F5F6F8，`setTheme(lightTheme())` ✓）
-            //   ⇒ 头顶压着一整块黑、割裂感强 ✗ ⇒ 改成浅灰工具条 + 深字/深图标 + 底部发丝线 ✓
-            //   ⚠ 用浅灰（#E8E8EE，浅色主题的 bgAlt）而不是纯白：白条**比页面还亮**，反而"浮"起来 ✗；
-            //     浅灰正好比页面(#F0F0F5)深一档 ⇒ 一条明确的"工具条"，也是 Win11/macOS 的做法 ✓
+            // ★ 深色标题栏（2026-12-29 改为暗黑主题 ✓）：本应用整体是暗色（页面 #262830，
+            //   `setTheme(darkTheme())` ✓）⇒ 标题栏用比页面深一档的工具条 + 白字/亮图标 + 底部发丝线 ✓
+            //   ⚠ 用 bgAlt（#2C2E36）而不是纯黑：与页面(#262830)拉开一档 ⇒ 一条明确的"工具条" ✓
             //   ⚠ 各键都是**框架现成的入口**（见 sdl_titlebar 的 _opts_keys ✓）
-            bg_color: #E8E8EEFF,
-            text_color: #1E1E28FF,          // 浅色主题的主文字色（与页面同源 ✓）
+            bg_color: #2C2E36FF,
+            text_color: #EBEBF5FF,          // 暗色主题的主文字色（与页面同源 ✓）
             //   ⚠ `icon_color` **只管矢量图标**（窗口三键 + 内置矢量动作）——图片图标是按原色画的 ✗
-            //     （实测：download.png/setting.png 是**纯白** glyph，放浅色栏上直接"消失" ✗）
-            //     ⇒ 两个动作按钮改用**内置矢量名**（"download"/"settings"）⇒ 跟着这个色走、永不会白 ✓
-            icon_color: #3C414BFF,          // 深灰而不纯黑，浅底上更耐看 ✓
-            sep_color: #D5D8DFFF,     // 发丝分隔线（比底色深一档 ⇒ 与页面分开 ✓）
-            hover_color: #D9DBE3FF,         // 悬停：再深一档灰 ✓
-            //   关闭键悬停：用**浅红**而不是深红 —— 图标色是深的，压在深红上会糊成一片 ✗
-            //   （框架的关闭图标不随悬停换色 ⇒ 浅红底 + 深 ✕ 才看得清 ✓）
-            close_hover_color: #FDE7E9FF,
+            //     （实测：download.png/setting.png 是**纯白** glyph，放暗色栏上正合适 ✓）
+            //     ⇒ 两个动作按钮改用**内置矢量名**（"download"/"settings"）⇒ 跟着这个色走 ✓
+            icon_color: #C0C6D2FF,          // 亮灰而不纯白，暗底上更耐看 ✓
+            sep_color: #464A54FF,     // 发丝分隔线（比底色亮一档 ⇒ 与页面分开 ✓）
+            hover_color: #3A3E4AFF,         // 悬停：再亮一档灰 ✓
+            //   关闭键悬停：用**暗红**而不是浅红 —— 图标色是亮的，压在浅红上会糊成一片 ✗
+            //   （框架的关闭图标不随悬停换色 ⇒ 暗红底 + 亮 ✕ 才看得清 ✓）
+            close_hover_color: #5C3038FF,
             actions: [
                 {id: "download", icon: "download", tip: "下载勾选的歌（打开下载窗口；已开着就切到前台）"},
                 {id: "settings", icon: "settings", tip: "设置：并行下载线程数、默认是否带歌词"},
@@ -989,9 +987,10 @@ struct MusicDlApp {
                 if gAutoSearch != "" {
                     print("[dsearch] 命中 " + _str(hits) + " 首 / 隐藏 " + _str(hidden) + " 首 / 耗时 " + _str(ms) + " ms\n")
                     gAutoSearch = ""
+                    // ★ DFMT：不在这里推进（tick 里等 searching=false 自己走 ✓ 见 gFmtStep 注释 ✓）
                     // ⚠ 配了双击/播放自检就**先别退**（`DSEARCH=… DDBL=1`）：行刚进表、本拍马上要退
                     //   ⇒ 注入根本没机会 ✗（由那两道钩子在自己断言完再 requestExit ✓ 见 gDblTarget 注释 ✓）
-                    if gDblStep == 0 and gPlayStep == 0 {
+                    if gDblStep == 0 and gPlayStep == 0 and gFmtStep == 0 {
                         // ★ 2026-12-03：配了 DSHOT 时**搜完再截**（README 截图用）——
                         //   原来直接 requestExit ⇒ 截到的永远是"搜索中/空白" ✗
                         if dlShot != "" { dlShotAt = dlFrames + 20 } else { SDL3.requestExit() }
@@ -1158,7 +1157,7 @@ struct MusicDlApp {
         //     判据用文档给的那条（打包指南 §7）：**打包后 `res_dir() != script_dir()`** ✓
         if dirs.res_dir() != dirs.script_dir() { _console(false) }
         SDL3.ttfInit()
-        SDL3.setTheme(SDL3.lightTheme())
+        SDL3.setTheme(SDL3.darkTheme())
         // 读设置（文件不存在 / 坏了 ⇒ 出厂默认 ✓，见 dl_settings.load）——**建窗口之前**读：
         //   ① "默认带歌词"要能直接套到工具栏那个勾选框上（setupUI 之前 ✓ 老口径 ✓）
         //   ② ★ 2026-10-11：**窗口尺寸**也要在这儿定（createWindow 就得给 w/h ✓）
@@ -1578,6 +1577,47 @@ struct MusicDlApp {
                 }
             }
         }
+        // 格式下拉自检（DFMT ✓ 见 gFmtStep 注释 ✓）：DFMT=1 收尾后选（验最终过滤）；
+        //   DFMT=2 **搜索中**就选（验"边搜边可选"——2026-12-29 修的正是这条 ✓）
+        if gFmtStep > 0 {
+            if page is SearchPage => spf {
+                int wid4 = win.getID()
+                if gFmtStep == 1 {
+                    if gFmtMode == 3 {
+                        // DFMT=3：**填词不搜索** ⇒ 验证"格式下拉立即激活并给出常规列表" ✓
+                        spf.dbg_kw("晴天")
+                        print("[dfmt] 填词后（未搜索）：" + spf.dbg_fmt() + "\n")
+                        gFmtMode = 1     // 之后照常等搜索收尾 → 点开 → 选第 2 项（复用 mode 1 流程 ✓）
+                        return
+                    }
+                    if gFmtMode == 1 {
+                        if spf.dbg_searching() or spf.dbg_songs() == 0 { return }   // 等搜索收尾 ✓
+                    } else {
+                        if not spf.dbg_searching() or spf.dbg_songs() == 0 { return }   // 搜索中才有意义 ✓
+                    }
+                    gFmtStep = 2
+                    print("[dfmt] 起点状态：" + spf.dbg_fmt() + "\n")
+                    float fx2 = spf.dbg_fmt_x() + spf.dbg_fmt_w() / 2.0
+                    float fy2 = spf.dbg_fmt_y() + spf.dbg_fmt_h() / 2.0
+                    SDL3.testMoveAt(wid4, fx2, fy2)
+                    bool ok4 = SDL3.testClickAt(wid4, fx2, fy2)
+                    print("[dfmt] 注入点「格式下拉」ok=" + _str(ok4) + "\n")
+                } eif gFmtStep == 2 {
+                    print("[dfmt] 点开后：" + spf.dbg_fmt() + "\n")
+                    // 第 2 项中心 = 弹层顶(=下拉底边) + itemH*1.5（item0 中心 +13、item1 中心 +39；itemH=26 ✓）
+                    float ix2 = spf.dbg_fmt_x() + spf.dbg_fmt_w() / 2.0
+                    float iy2 = spf.dbg_fmt_y() + spf.dbg_fmt_h() + 26.0 * 1.5
+                    SDL3.testMoveAt(wid4, ix2, iy2)
+                    SDL3.testClickAt(wid4, ix2, iy2)
+                    gFmtStep = 3
+                } eif gFmtStep == 3 {
+                    if gFmtMode == 2 and spf.dbg_searching() { return }   // 等搜索收尾 ⇒ 看最终过滤生效 ✓
+                    print("[dfmt] 终态：" + spf.dbg_fmt() + "\n")
+                    if dlShot != "" { dlShotAt = dlFrames + 5 } else { SDL3.requestExit() }
+                    gFmtStep = 4
+                }
+            }
+        }
         // 退出路径自检（见 gExitTicks 注释 ✓）
         // 歌单点击自检（见 gClickStep 注释 ✓）：注入真实点击 ⇒ 断言到底有没有落到控件上 ✓
         if gClickStep > 0 {
@@ -1828,6 +1868,11 @@ int gCtxStep = 0
 int gCtxTarget = 2
 int gPlCtxStep = 0            // 歌单右击菜单自检（DPLCTX=1；见 selfcheck_click_tick ✓）
 
+// 格式下拉自检（`DFMT=1 DSEARCH=<词>`：搜完注入**真实点击**走一遍「格式」下拉 ——
+//   点开 → 点第 2 项 → 打印选中/结果数/状态栏。`DFMT=2` = **搜索中**就选（验"边搜边可选" ✓））
+int gFmtStep = 0
+int gFmtMode = 1
+
 // ★ 2026-12-18：`gBangSizeCheck` / `gBangOnlyCheck`（DBANGSIZE / DBANGONLY 自检）随榜单页退役去掉 ✓
 
 // 双击=播放整表 自检（`DDBL=1` ⇒ 等第 0 行出现后注入**真双击**，断言"播放队列已入队、没开下载窗口" ✓）
@@ -1919,6 +1964,11 @@ main() {
     }
     var dsk = _env("DSEEK")
     if dsk != null { if _int(_str(dsk)) > 0 { gSeekStep = 1 } }   // 进度条点击闸门（见 gSeekStep 注释 ✓）
+    var dfmt = _env("DFMT")
+    if dfmt != null {
+        int dfn = _int(_str(dfmt))
+        if dfn > 0 { gFmtStep = 1; gFmtMode = dfn }   // 1 = 收尾后选 / 2 = 搜索中选（见 gFmtStep 注释 ✓）
+    }
     var dpc2 = _env("DPLCTX")
     if dpc2 != null { if _int(_str(dpc2)) > 0 { gPlCtxStep = 1 } }   // 歌单右击菜单（关掉再弹 ✓）
     var dlrc = _env("DLRC")
