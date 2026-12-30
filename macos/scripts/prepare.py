@@ -1,6 +1,7 @@
 """在工作副本中应用可重复的 macOS 补丁，只修改工作副本。"""
 
 import os
+import platform
 import re
 from pathlib import Path
 from shutil import copy2, copytree, ignore_patterns, rmtree
@@ -49,17 +50,11 @@ def change(path, a, b):
     path.write_text(s.replace(a, b))
 
 
-# 复用经过逐一比较的兼容改动。新版 SDL 定义、图集、主题、控件、窗口及应用代码保留上游。
-for f in [
-    "LenoMusic/lib/music_core",
-    "LenoCrypto/lib/crypto_fast",
-    "LenoImage/lib/image_native",
-    "LenoSDL3/lib/sdl_font",
-    "LenoWeb/lib/web_curl_core",
-    "LenoWeb/lib/web_charset",
-    "LenoWeb/lib/web_net",
-]:
-    copy2(ref / (f + ".leno"), m / (f + ".leno"))
+# LenoLang main（5106b8b4）已原生包含 mac 库分支、变参 setopt、IME 组词态与
+# setDownloadTimeouts ⇒ 不再从 port-reference 拷贝模块源码（ref 是 v0.2.11 时代的
+# Intel 适配，反而落后）；仅保留 ref 的 sdl_core 用于提取 SDL_CreateProperties 属性块。
+ref_sdl_core = (ref / "LenoSDL3/lib/sdl_core.leno").read_text()
+# main 的 toml 仍无 mac 平台键（原生库按平台分目录由本脚本补声明）
 for name in ["LenoMusic", "LenoSDL3", "LenoImage", "LenoCrypto", "LenoZlib"]:
     toml = m / name / "leno.toml"
     toml.write_text(
@@ -69,16 +64,8 @@ for name in ["LenoMusic", "LenoSDL3", "LenoImage", "LenoCrypto", "LenoZlib"]:
             toml.read_text(),
         )
     )
-z = m / "LenoZlib/lib/Zlib.leno"
-for prefix, mac in [("linux/", "mac/"), ("", "")]:
-    old = f'return "{prefix}zlib_native.so"'
-    change(
-        z,
-        old,
-        'if _os() == "macos" { return "' + mac + 'zlib_native.dylib" }\n    ' + old,
-    )
 core = m / "LenoSDL3/lib/sdl_core.leno"
-prev = (ref / "LenoSDL3/lib/sdl_core.leno").read_text()
+prev = ref_sdl_core
 props = prev[
     prev.index("    i32  SDL_CreateProperties()") : prev.index(
         "    void SDL_DestroyProperties(i32 props)"
@@ -135,10 +122,7 @@ change(
 )
 # 使用标准应用包，不在 Mach-O 签名后附加资源，也不依赖从 Finder 启动时的工作目录。
 vm = w / "src/vm_main.c"
-change(
-    vm,
-    "    unsigned char* embedded_data = NULL;",
-    r"""#if defined(__APPLE__) && defined(LENO_MUSIC_BUNDLE)
+vm_patch = r"""#if defined(__APPLE__) && defined(LENO_MUSIC_BUNDLE)
     char *last = strrchr(exe_path, '/');
     if (!last) return 1;
     *last = 0;
@@ -152,11 +136,11 @@ change(
     g_packaged_mode = 1;
     vm_set_res_dir(resolved);
     setvbuf(stdout, NULL, _IOLBF, 0);
-    fprintf(stderr, "[LenoMusic] x86_64 / %s\n", code);
+    fprintf(stderr, "[LenoMusic] __ARCH__ / %s\n", code);
     return lenolang_run_lenb(code);
 #endif
-    unsigned char* embedded_data = NULL;""",
-)
+    unsigned char* embedded_data = NULL;"""
+change(vm, "    unsigned char* embedded_data = NULL;", vm_patch.replace("__ARCH__", platform.machine()))
 # 仅对应用运行时生效。让本机动态加载器从签名包内加载，杜绝使用工作目录或源码库。
 ffi = w / "src/module/ffi/ffi.c"
 change(
@@ -184,17 +168,8 @@ change(
         }
         int total = searchRowsA.len()""",
 )
-engine = app / "lib/core/dl_engine.leno"
-s = engine.read_text()
-i = s.index("    return rows\n}", s.index("export func search_source("))
-engine.write_text(
-    s[:i]
-    + r"""    if _env("DSEARCH_METADATA_ONLY") != null {
-        print("[metadata] " + src + " rows=" + _str(rows.len()) + "\n")
-    }
-"""
-    + s[i:]
-)
+# v0.2.15 音源插件化后 dl_engine.search_source 不复存在（搜索行由 provider 线程产出），
+# 每源行数诊断随 search_page 的 DSEARCH 钩子一并覆盖，此钩子退役。
 # 标准 macOS 快捷键，保留 Ctrl 作为兼容方式。
 edit = m / "LenoSDL3/lib/sdl_edit.leno"
 ctrl = "bool ctrl = (mod & 64) != 0 or (mod & 128) != 0"
@@ -206,22 +181,9 @@ edit.write_text(
     .replace('shortcut: "Ctrl+', 'shortcut: "⌘')
 )
 copy2(ROOT / "native/desktop.leno", app / "desktop.leno")
-for file, rel in [("lib/ui/dl_window.leno", "../desktop.leno"), ("musicdl_gui.leno", "./desktop.leno")]:
-    change(
-        app / file, "import dirs\n", 'import dirs\nimport "' + rel + '" as macui\n'
-    )
-window_actions = app / "lib/ui/dl_window.leno"
-txt = window_actions.read_text()
-a = txt.index("export func reveal(")
-b = txt.index("// ==================== 下载窗口", a)
-window_actions.write_text(
-    txt[:a]
-    + """export func reveal(string path): bool { return macui.finder(path, true) }
-export func openfolder(string path): bool { return macui.finder(path, false) }
-
-"""
-    + txt[b:]
-)
+# v0.2.15 起 reveal/openfolder 已原生含 macos 分支，macui 包装退役；
+# 仅 musicdl_gui 仍用 macui（Dock 重开监听）。lib/ui 下相对导入需 ../../ 才到 app 根。
+change(app / "musicdl_gui.leno", "import dirs\n", 'import dirs\nimport "./desktop.leno" as macui\n')
 gui = app / "musicdl_gui.leno"
 change(
     gui,
@@ -253,43 +215,4 @@ for path in app.rglob("*.leno"):
         path.write_text(
             s.replace(".setSSLVerify(false, false)", ".setSSLVerify(true, true)")
         )
-# mobilecdn 的 HTTPS 证书不含其主机名。直接复用原版已经查询的酷狗 Web 目录。
-kg = app / "kugou_core.leno"
-s = kg.read_text()
-a = s.index("    string q = net.buildQuery(", s.index("export func searchrows("))
-b = s.index("    if root == null", a)
-c = s.index("        string wbody = webbody(", b)
-fields = {
-    "info": "lists",
-    "hash": "FileHash",
-    "sqhash": "SQFileHash",
-    "320hash": "HQFileHash",
-    "filesize": "FileSize",
-    "sqfilesize": "SQFileSize",
-    "320filesize": "HQFileSize",
-    "pay_type": "PayType",
-    "pay_type_320": "HQPayType",
-    "pay_type_sq": "SQPayType",
-    "price": "Price",
-    "price_320": "HQPrice",
-    "price_sq": "SQPrice",
-    "privilege": "Privilege",
-    "320privilege": "HQPrivilege",
-    "sqprivilege": "SQPrivilege",
-    "songname": "SongName",
-    "singername": "SingerName",
-    "album_name": "AlbumName",
-    "duration": "Duration",
-}
-parse = s[b:c]
-for old, new in fields.items():
-    parse = parse.replace('"' + old + '"', '"' + new + '"')
-kg.write_text(
-    s[:a]
-    + """    string wbody = webbody(client, keyword, limit)
-    if wbody == "" { return rows }
-    var root = jsons.decode(wbody) as Dict[string, any]
-"""
-    + parse
-    + s[s.index("\n", c) + 1 :]
-)
+# 音源自 v0.2.15 起拆到加密模块包（plugins/sources.bin），仓库内已无音源源码可打补丁。

@@ -1,11 +1,22 @@
-"""按 LenoLang 的三份官方清单构建 Intel 编译器和应用 VM。"""
+"""按 LenoLang 的官方清单构建本机架构的编译器和应用 VM。
+
+FFI 实现按调用约定选：arm64 → AAPCS64（leno_ffi_arm64.c），
+x86_64 → System V AMD64（leno_ffi_linux.c）。
+"""
 
 import os
+import platform
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from subprocess import run
 
 os.chdir(Path(__file__).resolve().parents[1] / "work")
+
+arch = platform.machine()
+ffi_c = {
+    "arm64": "src/module/ffi/leno_ffi_arm64.c",
+    "x86_64": "src/module/ffi/leno_ffi_linux.c",
+}[arch]
 
 
 def sources(name):
@@ -16,7 +27,7 @@ def sources(name):
     ]
 
 
-common = sources("core") + ["src/module/ffi/leno_ffi_linux.c"]
+common = sources("core") + [ffi_c]
 
 
 def compile_one(item):
@@ -27,7 +38,7 @@ def compile_one(item):
             "xcrun",
             "clang",
             "-arch",
-            "x86_64",
+            arch,
             "-O2",
             "-std=c99",
             "-Wno-typedef-redefinition",
@@ -48,7 +59,7 @@ with ThreadPoolExecutor(max_workers=min(7, os.cpu_count() or 2)) as pool:
         ("leno", "compiler", []),
         ("leno_vm", "vm", ["-DLENO_VM_ONLY", "-DLENO_MUSIC_BUNDLE"]),
     ]:
-        print("编译", target, flush=True)
+        print("编译", target, arch, flush=True)
         items = [
             (src, Path("obj-lang") / target / (src + ".o"), flags)
             for src in common + sources(extra)
@@ -59,7 +70,7 @@ with ThreadPoolExecutor(max_workers=min(7, os.cpu_count() or 2)) as pool:
                 "xcrun",
                 "clang",
                 "-arch",
-                "x86_64",
+                arch,
                 "-o",
                 "build/" + target,
                 *objects,
