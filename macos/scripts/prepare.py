@@ -122,6 +122,13 @@ change(
 curl_core = m / "LenoWeb/lib/web_curl_core.leno"
 change(curl_core, "curlwrap g_wrap = null", "thread_local curlwrap g_wrap = null")
 change(curl_core, "curlcollect g_collect = null", "thread_local curlcollect g_collect = null")
+# ★ 2026-12-30：tried 标志漏改 ⇒ 更隐蔽的并发翻车：线程 A 首次 wrap() 成功后把
+#   模块级 g_wrap_tried 写成 true，其余线程一看 tried=true 直接返回自己 thread_local
+#   的 null 句柄 ⇒ 回退无 WRITEFUNCTION 的裸 perform、响应体落 stdout。GUI 里表现为
+#   并行搜索只有一个源有结果（"量少"）、多路下载 worker 除第一个线程外全部
+#   "取直链失败"。tried 必须与句柄同口径（crypto_fast.g_tried 早就是这么做的）。
+change(curl_core, "bool g_wrap_tried = false", "thread_local bool g_wrap_tried = false")
+change(curl_core, "bool g_collect_tried = false", "thread_local bool g_collect_tried = false")
 # LenoWeb 的 mac lib() 默认加载随包 libcurl.dylib（独立副本），而 sdl3_native 里
 # 的 l3_curl_* 包装 dlopen 系统 /usr/lib/libcurl.4.dylib —— 同一 easy handle 跨
 # 两个 libcurl 实例调用 curl_easy_perform 必崩（SIGSEGV）。系统优先 ⇒ 全进程单实例。

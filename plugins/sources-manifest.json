@@ -1,1 +1,1 @@
-{"version":"0.3.1","protocol":"1","minClient":"0.2.15.1","keyVer":1,"file":"sources.bin","sha256":"3469dfbc4638de35fda7eff3e4e6c3795272056f185755c382fb1e3815747d24","sources":["kuwo","netease","kugou","qq","yinyueku"],"note":"音源模块包（.lenm，进程内加载；轻加密仅防顺手翻包）"}
+{"version":"0.3.1","protocol":"1","minClient":"0.2.15.1","keyVer":1,"file":"sources.bin","sha256":"756080a6ae2314c21711846f0a94942a1eb1821aa33e74640d59109f9de07e80","sources":["kuwo","netease","kugou","qq","yinyueku"],"note":"音源模块包（.lenm，进程内加载；轻加密仅防顺手翻包）"}
