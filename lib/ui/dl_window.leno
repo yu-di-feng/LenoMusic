@@ -33,6 +33,7 @@ import times
 import "../core/dl_engine.leno" as eng
 import "../core/songrow.leno" as srow          // ★ 2026-11-09 P1：下载任务改用 srow.SongRow
 import "../core/dl_history.leno" as hist       // 下载历史（纯逻辑模块 ✓ 见它的文件头）
+import "../core/audio_metrics.leno" as ametrics // ★ 2026-12-30：「指标」列（采样率+位深，解析已落盘文件头 ✓）
 import "../import/import_match.leno" as im       // ★ 2026-12-29：换平台重试（复用多源搜索）
 import "../core/match_score.leno" as ms        // ★ 2026-12-29：版本 / 相似度判定
 
@@ -236,6 +237,9 @@ export struct DlWindow {
     Array[string] filePaths = []             // 右键按 `source_row` 取真实路径 ✓
     // 每条任务的**落盘路径**（`start` 消息里带着 ✓ 缓存下来 ⇒ 失败/取消也能记下"半截文件在哪"）
     Array[string] paths = []
+    // ★ 2026-12-30：「指标」列（采样率 + 位深）—— 文件**下完**后从落盘文件头解析
+    //   （不是搜索行的宣传值 ✓）；未下完 / 解析不出 = "-"（见 applymsg 的 done 分支 ✓）
+    Array[string] metrics = []
     // ★ 按钮提成**字段**（2026-10-08 ✓）：先前是 build 里的局部变量 ⇒ 除了"开始"那一下，
     //   别处（例如右键「重试」）改不动它们的可用态 ✗ ⇒ 现在统一由 `setRunningUi` 管 ✓
     Button startBtn
@@ -282,6 +286,7 @@ export struct DlWindow {
         got = []
         exp = []
         paths = []
+        metrics = []
         Array[Array[string]] rows = []
         for jobs to j {
             // ★ 2026-10-18：**没有大小就记 0（未知）**，别再塞 1 ✗
@@ -293,8 +298,9 @@ export struct DlWindow {
             exp.add(e)
             status.add("等待中")
             paths.add("")        // 落盘路径：start 消息到了就填 ✓（失败/取消时也能记下"半截文件在哪"）
+            metrics.add("-")     // 「指标」：还没下完 ⇒ "-"（done 后按落盘文件头回填 ✓）
             // "只下歌词"模式：格式/大小那两列没有意义 ⇒ 显示 "-"（歌词约几十 KB，不值得标）
-            rows.add([lbl(j), if lyriconly then "-" else j.ext, if lyriconly then "-" else j.sizetext, "0", "等待中"])
+            rows.add([lbl(j), if lyriconly then "-" else j.ext, if lyriconly then "-" else j.sizetext, "-", "0", "等待中"])
         }
         return rows
     }
@@ -353,8 +359,10 @@ export struct DlWindow {
             int e = 0
             if i < got.len() { g = got[i] }
             if i < exp.len() { e = exp[i] }
+            string mt = "-"
+            if i < metrics.len() { mt = metrics[i] }
             int pct = pct_of(g, e, st, lyriconly)
-            rows.add([lbl(j), if lyriconly then "-" else j.ext, if lyriconly then "-" else j.sizetext, _str(pct), st])
+            rows.add([lbl(j), if lyriconly then "-" else j.ext, if lyriconly then "-" else j.sizetext, mt, _str(pct), st])
             i = i + 1
         }
         return rows
@@ -397,12 +405,13 @@ export struct DlWindow {
         }
 
         table = SDL3.createTable({
-            headers: ["歌曲", "格式", "大小", "进度", "状态"],
+            headers: ["歌曲", "格式", "大小", "指标", "进度", "状态"],
             // 列宽合计 = **824**（页内容区实宽 828 ⇒ 留 4px 余量 ✓ 同历史表口径）
-            //   进度列放宽：要装下"条 + 百分比" ✓；状态列居中（与"大小"右对齐分得开 ✓）
-            col_widths: [360.0, 64.0, 96.0, 104.0, 200.0],
-            aligns: [0, 1, 2, 1, 1],
-            header_aligns: [0, 1, 2, 1, 1],
+            //   ★ 2026-12-30 加「指标」列（采样率 + 位深，如 "44100 Hz, 16 bit"）：
+            //   从「歌曲」匀出宽度；进度列保持 104（要装下"条 + 百分比" ✓）；状态列居中
+            col_widths: [292.0, 60.0, 88.0, 120.0, 104.0, 160.0],
+            aligns: [0, 1, 2, 1, 1, 1],
+            header_aligns: [0, 1, 2, 1, 1, 1],
             zebra: true, item_h: 26, header_h: 28, font_size: 13,
             sortable: false, col_reorder: false, resizable: false,
             empty_text: "还没有任务 —— 勾选歌曲后点「下载勾选」",
@@ -771,12 +780,25 @@ export struct DlWindow {
             // 落盘路径优先取消息里的（权威 ✓）；消息没带就退回 start 时缓存的
             string outp = _str(mv[4])
             if outp == "" and idx >= 0 and idx < paths.len() { outp = paths[idx] }
+            // ★ 2026-12-30：「指标」列 —— 从落盘文件头解析采样率/位深（真实值，非搜索行宣传值 ✓）
+            //   解析不出（ogg / m4a / 半截）⇒ 保持 "-"，不影响下载结果 ✓
+            if idx >= 0 and idx < metrics.len() {
+                string mt = ""
+                if outp != "" { mt = ametrics.probe_path(outp) }
+                if mt != "" { metrics[idx] = mt }
+            }
             notehistory(idx, "完成", outp, gotb)      // ★ 记历史（终态才记 ✓ 见 notehistory）
         } else if kind == "fail" {
             setstatus(idx, "失败：" + _str(mv[4]))
             fail = fail + 1
             string fp = ""
             if idx >= 0 and idx < paths.len() { fp = paths[idx] }
+            // 同名跳过：文件本来就在（完整有效 ✓）⇒ 照样解析指标（失败行也能看到 ✓）
+            if idx >= 0 and idx < metrics.len() and strings.has(_str(mv[4]), "已存在") {
+                string mt = ""
+                if fp != "" { mt = ametrics.probe_path(fp) }
+                if mt != "" { metrics[idx] = mt }
+            }
             notehistory(idx, "失败：" + _str(mv[4]), fp, -1)
         } else if kind == "cancelled" {
             setstatus(idx, "已取消")
@@ -1390,6 +1412,7 @@ export struct DlWindow {
             if idx < got.len() { got[idx] = 0 }
             if idx < exp.len() { exp[idx] = if nj.bytes > 0 then nj.bytes else 0 }
             if idx < paths.len() { paths[idx] = "" }
+            if idx < metrics.len() { metrics[idx] = "-" }   // 重试换源 ⇒ 指标作废重测 ✓
             found.add(idx)
         }
         if found.len() == 0 {

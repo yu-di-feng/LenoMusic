@@ -1,0 +1,99 @@
+// audio_metrics.leno — 音频「指标」：采样率 + 位深（下载列表那一列 ✓）
+//
+// 数据来源是**已落盘的文件头**（不是搜索行里的宣传值）——下载完成后对文件做一次
+// 小读取（前 1KB），按容器魔数解析：
+//   · FLAC  "fLaC" + STREAMINFO → 采样率 20bit / 位深 5bit（打包在数据块第 10..13 字节 ✓）
+//     （有些源会给 FLAC 前面垫一段 ID3v2 ⇒ 先跳过标签再认魔数 ✓）
+//   · WAV   "RIFF…WAVE" → 走 chunk 找 `fmt ` → nSamplesPerSec + wBitsPerSample
+//   · MP3   帧同步字 → 按 MPEG 版本查采样率表（容器里没有位深 ⇒ 只给采样率）
+//   · AAC   ADTS 头 → 频率索引表（同上，无位深）
+//   · 其余（ogg / m4a / 认不出的魔数 / 半截文件解析失败）→ 空串，表格显示 "-" ✓
+//
+// 纯逻辑 + 只读文件 ⇒ 不 import SDL3，离线可测（test/test_audio_metrics.leno ✓）；
+// 字节序：FLAC/WAV/MP3/AAC 的多段整数全是**小端**（FLAC 的 STREAMINFO 打包域按位取 ✓）
+import files
+import strings
+
+// 统一拼格式："44100 Hz, 16 bit"；位深未知（MP3/AAC）只给采样率；采样率未知给空串
+func text(int sr, int bits): string {
+    if sr <= 0 { return "" }
+    if bits <= 0 { return _str(sr) + " Hz" }
+    return _str(sr) + " Hz, " + _str(bits) + " bit"
+}
+
+// 对外入口：读文件头并解析（读不了 / 解析不出 ⇒ 空串 ✓）
+export func probe_path(string path): string {
+    string head = ""
+    try {
+        var f = files.open(path, "rb")
+        if f == null { return "" }
+        defer f.close()
+        head = f.read(1024)
+    } catch e { return "" }
+    if head.byte_len() < 16 { return "" }
+    return probe_bytes(head)
+}
+
+// 供测试 / 已有头字节的调用方直接用（不碰磁盘 ✓）
+export func probe_bytes(string head): string {
+    // ID3v2 前垫（部分源给 flac / mp3 前面塞标签）：按 syncsafe 长度整段跳过 ✓
+    if head.byte_len() >= 10 and head.byte_slice(0, 2) == "ID3" {
+        Array[int] hb = strings.to_bytes(head.byte_slice(6, 9))
+        int sz = ((hb[0] & 0x7F) << 21) | ((hb[1] & 0x7F) << 14) | ((hb[2] & 0x7F) << 7) | (hb[3] & 0x7F)
+        if 10 + sz < head.byte_len() { head = head.byte_slice(10 + sz, head.byte_len() - 1) }
+    }
+    int n = head.byte_len()
+    Array[int] b = strings.to_bytes(head)
+    // ---- FLAC：魔数 4 + 块头 4 + STREAMINFO 34；首块类型必须 0（低 7 位 ✓）----
+    //   （魔数用字符串切片比，别手抄字节常量 —— 'L'=0x4C / 'C'=0x43 这类大小写手误编译器帮不上 ✓）
+    if n >= 42 and head.byte_slice(0, 3) == "fLaC" {
+        if (b[4] & 0x7F) != 0 { return "" }
+        int d = 8
+        int sr = (b[d + 10] << 12) | (b[d + 11] << 4) | (b[d + 12] >> 4)
+        int bits = (((b[d + 12] & 0x01) << 4) | (b[d + 13] >> 4)) + 1
+        return text(sr, bits)
+    }
+    // ---- WAV：从 offset 12 起 chunk 链：id 4 + size 4(LE) + data（WORD 对齐 ✓）----
+    if n >= 44 and head.byte_slice(0, 3) == "RIFF" and head.byte_slice(8, 11) == "WAVE" {
+        int off = 12
+        while off + 8 <= n {
+            int sz = b[off + 4] | (b[off + 5] << 8) | (b[off + 6] << 16) | (b[off + 7] << 24)
+            if head.byte_slice(off, off + 3) == "fmt " {
+                int sr = b[off + 12] | (b[off + 13] << 8) | (b[off + 14] << 16) | (b[off + 15] << 24)
+                int bits = b[off + 22] | (b[off + 23] << 8)
+                return text(sr, bits)
+            }
+            off = off + 8 + sz + (sz % 2)
+        }
+        return ""
+    }
+    // ---- MP3 帧同步（layer ≠ 0 区分 ADTS）：FF Ex，版本/层/采样率索引合法才认 ✓ ----
+    int i = 0
+    while i + 4 <= n {
+        if b[i] == 0xFF and (b[i + 1] & 0xE0) == 0xE0 {
+            int ver = (b[i + 1] >> 3) & 0x03
+            int layer = (b[i + 1] >> 1) & 0x03
+            int sri = (b[i + 2] >> 2) & 0x03
+            if layer != 0 and sri != 3 and ver != 1 {
+                Array[int] tbl = [11025, 12000, 8000, 0]          // ver 0 = MPEG2.5
+                if ver == 3 { tbl = [44100, 48000, 32000, 0] }   // MPEG1
+                eif ver == 2 { tbl = [22050, 24000, 16000, 0] }  // MPEG2
+                return text(tbl[sri], 0)
+            }
+        }
+        i = i + 1
+    }
+    // ---- ADTS AAC：FFF + 版本位 ≠ 01 + layer = 00；频率索引 13 档 ✓ ----
+    i = 0
+    while i + 4 <= n {
+        if b[i] == 0xFF and (b[i + 1] & 0xF6) == 0xF0 {
+            int sfi = (b[i + 2] >> 2) & 0x0F
+            Array[int] at = [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050,
+                             16000, 12000, 11025, 8000, 7350, 0, 0, 0]
+            if sfi < 13 { return text(at[sfi], 0) }
+            return ""
+        }
+        i = i + 1
+    }
+    return ""
+}
