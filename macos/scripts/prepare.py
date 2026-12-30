@@ -35,7 +35,8 @@ for source in [
     project / "resource.toml",
 ]:
     copy2(source, app / source.name)
-for folder in ["lib", "images", "test"]:
+# plugins/（sources.bin 音源模块包）必须进应用资源，缺失时搜索无音源可用。
+for folder in ["lib", "images", "test", "plugins"]:
     copytree(
         project / folder,
         app / folder,

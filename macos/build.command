@@ -45,6 +45,7 @@ bash scripts/bundle.sh >logs/bundle.log 2>&1
 echo "[6/6] 启动应用并验证首屏"
 python3 tests/launch.py
 test -s work/package/LenoMusic.app/Contents/Resources/musicdl_gui.lenb
+test -s work/package/LenoMusic.app/Contents/Resources/plugins/sources.bin
 backup="work/previous-$(date +%Y%m%d-%H%M%S)"
 if [[ -e LenoMusic.app ]]; then
     mkdir -p "$backup"
