@@ -42,7 +42,7 @@ export const int FONT_DEF = 100
 
 export struct DlSettings {
     int workers = 4      // 并行下载线程数（**多首歌同时下**）；默认值见 dl_engine.DL_DEFAULT_WORKERS
-    bool lyric = true    // 启动时默认勾上"同时下载歌词"
+    bool lyric = false   // ★ 2026-12-30：「同时下载歌词和图片」默认**不勾** ⇒ 只下载音乐
     int limit = 20       // 每源条数（搜索行那个 SpinBox ✓ 记住上次用的 ✓ 2026-10-08）
     // 勾选的音源 id（**真数组**存 JSON ✓ 2026-10-08）：
     //   · 空数组 = 用户**一个都不要**（这跟"从没存过"是两回事 ⇒ 靠下面的 sourcesSet 区分 ✓）
@@ -77,10 +77,10 @@ export struct DlSettings {
     // ★ 2026-12-02：歌词模式（"both" 双语 / "orig" 原文 / "trans" 译文）
     //   网易云、酷我支持；酷狗/QQ/音乐库没有译文 ⇒ 按原文存
     string lyricmode = "both"
-    // ★ 2026-12-25（封面下载，参考 Aria）：
-    //   cover = 下载音频时同时存**同名封面 .jpg**（所有音源；默认开）
-    //   embed = 把封面与歌词**内嵌进音频文件**（MP3 ID3v2 / FLAC PICTURE+LYRIC；默认关，会改写音频本体）
-    bool cover = true
+    // ★ 2026-12-25：embed = 把封面与歌词**内嵌进音频文件**（MP3 ID3v2 / FLAC PICTURE+LYRIC；
+    //   默认关，会改写音频本体）。
+    //   ★ 2026-12-30：独立「同时下载封面」开关退役 —— 封面跟随工具栏「同时下载歌词和图片」
+    //   勾选框（见 dl_flow.lyric_flags ✓）；配置里的 cover 键不再读写（老配置残留无影响 ✓）
     bool embed = false
     // ★ 2026-12-26：系统托盘（见 tray.leno）
     //   trayEnabled = 创建托盘图标 + 菜单（关 ⇒ 完全不建托盘）
@@ -273,8 +273,8 @@ export func load(): DlSettings {
         if m.has("nameorder") { s.nameorder = clamp_nameorder(jsons.get_str(m, "nameorder", s.nameorder)) }
         if m.has("fontscale") { s.fontscale = clamp_fontscale(jsons.get_int(m, "fontscale", s.fontscale)) }
         if m.has("lyricmode") { s.lyricmode = clamp_lyricmode(jsons.get_str(m, "lyricmode", s.lyricmode)) }
-        // ★ 2026-12-25：封面下载 / 内嵌（缺键 ⇒ 保持默认：封面开、内嵌关 ✓ 老配置照常能读）
-        if m.has("cover") { s.cover = jsons.get_bool(m, "cover", s.cover) }
+        // ★ 2026-12-25：内嵌（缺键 ⇒ 保持默认关 ✓ 老配置照常能读）
+        //   ★ 2026-12-30：cover 键不再读（开关退役，见结构体注释 ✓）
         if m.has("embed") { s.embed = jsons.get_bool(m, "embed", s.embed) }
         // ★ 2026-12-26：托盘两项（缺键 ⇒ 保持默认：都开 ✓ 老配置照常能读）
         if m.has("trayEnabled") { s.trayEnabled = jsons.get_bool(m, "trayEnabled", s.trayEnabled) }
@@ -333,7 +333,7 @@ export func save(DlSettings s): bool {
                                         nameorder: clamp_nameorder(s.nameorder),
                                         fontscale: clamp_fontscale(s.fontscale),
                                         lyricmode: clamp_lyricmode(s.lyricmode),
-                                        cover: s.cover, embed: s.embed,
+                                        embed: s.embed,
                                         trayEnabled: s.trayEnabled, closeToTray: s.closeToTray,
                                         instantSearch: s.instantSearch,
                                         pathTpl: s.pathTpl, nameTpl: s.nameTpl,

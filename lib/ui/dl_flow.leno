@@ -14,7 +14,7 @@
 //   这是**组织方式选择**（入口集中在入口脚本），不是语言限制 ✓
 //
 // 宿主给（create_dl_flow + set_*）：
-//   · stateLbl / pbar / lyricBox / cfg —— 都是**引用**（`cfg.workers`、"同时下载歌词"勾选态
+//   · stateLbl / pbar / lyricBox / cfg —— 都是**引用**（`cfg.workers`、"同时下载歌词和图片"勾选态
 //     都**现读** ⇒ 改设置立刻生效 ✓）；pbar 为 null 也能活（起下载的几个口都先 narrowing ✓）
 //   · set_outdir_provider(func():string) —— 输出目录的**活口**（用户随时能改 ⇒ 别拷贝值 ✗）
 //   · set_dl_worker(func) —— 上面 ⚠⚠ 那个
@@ -54,7 +54,7 @@ export struct DlFlow {
     // ===== 宿主给的（create_dl_flow / set_* ✓）=====
     Label stateLbl
     PlayerBar? pbar = null
-    CheckBox lyricBox                 // 「同时下载歌词」——只读它的勾选态 ✓ 不改它
+    CheckBox lyricBox                 // 「同时下载歌词和图片」——只读它的勾选态 ✓ 不改它
     DlSettings cfg                    // 只读 `cfg.workers`（引用语义 ⇒ 改设置立刻生效 ✓）
     pri func():string outdirOf        // 输出目录活口（set_outdir_provider ✓）
     pri func():string cacheDirOf     // 试听缓存目录活口（"" = 跟随 outdir/试听缓存 ✓）
@@ -183,12 +183,15 @@ export struct DlFlow {
         return true
     }
 
-    // 本轮要不要带歌词 / 封面 / 内嵌：歌词看工具栏勾选框（**现读** ⇒ 改了立刻生效 ✓），
-    //   封面与内嵌看设置里的开关（cfg 在保存设置时已刷新 ✓）
+    // 本轮要不要带歌词 / 封面 / 内嵌：歌词与封面看工具栏勾选框（**现读** ⇒ 改了立刻生效 ✓，
+    //   ★ 2026-12-30：勾选框 =「同时下载歌词和图片」，不勾 ⇒ 只下载音乐 ✓），
+    //   内嵌看设置里的开关（cfg 在保存设置时已刷新 ✓）
     pri func lyric_flags(): Array[string] {
         Array[string] flags = []
-        if lyricBox.is_checked() { flags.add("lyric") }
-        if cfg.cover { flags.add("cover") }
+        if lyricBox.is_checked() {
+            flags.add("lyric")
+            flags.add("cover")
+        }
         if cfg.embed { flags.add("embed") }
         return flags
     }

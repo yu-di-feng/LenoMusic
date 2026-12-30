@@ -317,7 +317,7 @@ export struct DlWindow {
             te = te + e
         }
         s = s + "，点「开始下载」开始（合计约 " + strings.fmt_size(te) + "）"
-        if hasflag(flags, "lyric") { s = s + "，并顺带下载歌词" }
+        if hasflag(flags, "lyric") { s = s + "，并顺带下载歌词和封面图" }
         return s
     }
 

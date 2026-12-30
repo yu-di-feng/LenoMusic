@@ -154,7 +154,7 @@ struct MusicDlApp {
     Window win
     TitleBar titleBar
     Button dirBtn
-    CheckBox lyricBox            // 「同时下载歌词」：**本文件建**（值来自设置 ✓）⇒ 交搜索页摆进操作行 ✓
+    CheckBox lyricBox            // 「同时下载歌词和图片」：**本文件建**（值来自设置 ✓）⇒ 交搜索页摆进操作行 ✓
     Label stateLbl               // 状态栏：搜索页建（它是页内那一行 ✓）⇒ 这里只是**共享引用**（见 setupUI ✓）
     Label dirLbl
     ProgressBar busyBar          // 忙指示：搜索进度 + 下载进度**共用** ⇒ 留在这儿，搜索页只写它的值 ✓
@@ -217,7 +217,7 @@ struct MusicDlApp {
     bool dlWasDownloading = false
 
     // ==================== 界面上"可记忆项"的落盘（2026-10-08 ✓ / 2026-10-11 扩面 ✓）====================
-    //   ★ 记什么（全部在这里现取一遍界面状态 ✓）：每源条数 / 音源勾选 / 「同时下载歌词」勾选
+    //   ★ 记什么（全部在这里现取一遍界面状态 ✓）：每源条数 / 音源勾选 / 「同时下载歌词和图片」勾选
     //     + **音量 / 循环档 / 输出目录 / 格式过滤 / 窗口尺寸** ✓（★ 2026-12-18：榜单页三项已随退役去掉）
     //   ⚠ 2026-10-11 用户实测："音量这些居然没有保存，二次打开就归 0" —— 后 6 项原先**一项都没记** ✗
     //   ⚠ 先 `load()` 再覆盖本文件的这几项 ⇒ 不会把设置弹窗刚写的（并行线程数）抹掉 ✗
@@ -964,7 +964,7 @@ struct MusicDlApp {
             lyricBox.set_checked(cfg.lyric)
             if page is SearchPage => sp { sp.set_instant_search(cfg.instantSearch) }
             apply_theme_all()                      // ★ 2026-12-29：主题切换立即生效 ✓
-            string extra = if cfg.lyric then "，默认带歌词" else ""
+            string extra = if cfg.lyric then "，默认带歌词和图片" else ""
             if cfg.dark { extra = extra + "，黑夜模式" }
             stateLbl.set_text("设置已保存：并行 " + _str(cfg.workers) + " 线程" + extra
                               + "；试听缓存：" + cache_dir_now())
@@ -1071,9 +1071,9 @@ struct MusicDlApp {
         //   ⚠ `spacing` 别给 0：三行控件行的高（34/30/32）里控件自己就占了 32/30/32 ⇒ 行间只剩
         //     2~4px、"操作行 → 表格"更是**只有 1px**（实测 ✓ 表格像贴在按钮上 ✗）⇒ 统一给 6 ✓
         var page0 = SDL3.createVBox({pad_x: 0, pad_y: 0, spacing: 6})
-        //   `lyricBox`（"同时下载歌词"）由**本文件**建：它是"要记住的设置项"那一族 ✓ 且搜索页要把它
+        //   `lyricBox`（"同时下载歌词和图片"）由**本文件**建：它是"要记住的设置项"那一族 ✓ 且搜索页要把它
         //     摆进操作行 ⇒ **必须赶在建页之前**建好（当参数交过去 ✓）
-        lyricBox = SDL3.createCheckBox({text: "同时下载歌词", checked: cfg.lyric, font_size: 13})
+        lyricBox = SDL3.createCheckBox({text: "同时下载歌词和图片", checked: cfg.lyric, font_size: 13})
         //   `busyBar`（"忙"指示）也由本文件建（下载进度共用 ✓）—— ⚠ 同样**必须赶在建页之前** ✗✗
         //     2026-10-11 踩过：先 create_search_page、之后才建 busyBar ⇒ 页里拿的是**当时那个空对象**，
         //     `set_value` 写进去谁也不画 ⇒ 用户看到的就是"**搜索进度没有**"✗（搜索/下载两条都哑了 ✓）
