@@ -115,6 +115,13 @@ change(
         if _os() == "macos" { titleLeft = titleLeft + 78.0 }
         float titleRight = w - titlePad""",
 )
+# SDK 遗漏：g_lib 已 thread_local（2026-12-07），但 g_wrap/g_collect 还是模块级 var。
+# clib 句柄从工作线程写入模块槽会触发跨堆屏障（抛错）⇒ 插件 collect() 拿不到库对象，
+# 回退到无 WRITEFUNCTION 的裸 perform ⇒ 响应体落到 stdout、搜索解析 0 行。
+# dlopen 句柄每线程各一份最稳（与 g_lib 同口径）。
+curl_core = m / "LenoWeb/lib/web_curl_core.leno"
+change(curl_core, "curlwrap g_wrap = null", "thread_local curlwrap g_wrap = null")
+change(curl_core, "curlcollect g_collect = null", "thread_local curlcollect g_collect = null")
 # LenoWeb 的 mac lib() 默认加载随包 libcurl.dylib（独立副本），而 sdl3_native 里
 # 的 l3_curl_* 包装 dlopen 系统 /usr/lib/libcurl.4.dylib —— 同一 easy handle 跨
 # 两个 libcurl 实例调用 curl_easy_perform 必崩（SIGSEGV）。系统优先 ⇒ 全进程单实例。
@@ -145,6 +152,18 @@ change(
                         }
                     }
                 }""",
+)
+# macOS 适配：远端 sources-manifest 的 sources.bin 是旧 SDK 编译的（内嵌 web_curl_core
+# 的 g_wrap/g_collect 非 thread_local）⇒ 工作线程里 collect() 跨堆写入被 VM 屏障拦下、
+# 回退无 WRITEFUNCTION 的裸 perform ⇒ 响应体落 stdout、搜索 0 行。本包自带用当前 SDK
+# 重建的模块包（ABI 2 + thread_local），先锁死本地；上游用新 SDK 重建后再放开。
+change(
+    app / "lib/core/plugin_provider.leno",
+    """export func check_sources_update(): Array[string] {
+    Array[string] urls = [""",
+    """export func check_sources_update(): Array[string] {
+    return ["up-to-date", "local"]       // macOS 适配：见 prepare.py 补丁说明
+    Array[string] urls = [""",
 )
 # 跳过 Linux 库探测，系统 libiconv 位于 dyld 共享缓存。
 change(
