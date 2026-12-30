@@ -15,6 +15,7 @@ cp work/app/musicdl_gui.lenb "$res/"
 cp -R work/app/images "$res/"
 cp -R work/app/plugins "$res/"
 cp work/lib/{SDL3,SDL3_ttf,sdl3_native,image_native,crypto_native,zlib_native,miniaudio,LenoMac}.dylib "$lib/"
+cp work/lib/libcurl.dylib "$lib/"
 cp ../LICENSE "$res/Licenses/LenoMusic.txt"
 cp src/LenoLang/LICENSE "$res/Licenses/LenoLang.txt"
 sdl=src/port-reference/native-src/upstream/build/leno_module/LenoSDL3/src

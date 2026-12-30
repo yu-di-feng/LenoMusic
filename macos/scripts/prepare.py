@@ -115,6 +115,37 @@ change(
         if _os() == "macos" { titleLeft = titleLeft + 78.0 }
         float titleRight = w - titlePad""",
 )
+# LenoWeb 的 mac lib() 默认加载随包 libcurl.dylib（独立副本），而 sdl3_native 里
+# 的 l3_curl_* 包装 dlopen 系统 /usr/lib/libcurl.4.dylib —— 同一 easy handle 跨
+# 两个 libcurl 实例调用 curl_easy_perform 必崩（SIGSEGV）。系统优先 ⇒ 全进程单实例。
+change(
+    m / "LenoWeb/lib/web_curl_core.leno",
+    """            case "macos" {
+                try { g_lib = ffi.load("mac/libcurl.dylib") }
+                catch e1 {
+                    try { g_lib = ffi.load("libcurl.dylib") }
+                    catch e2 {
+                        try { g_lib = ffi.load("libcurl.4.dylib") }
+                        catch e3 {
+                            try { g_lib = ffi.load("/usr/lib/libcurl.4.dylib") }
+                            catch e4 { g_lib = ffi.load("/opt/homebrew/opt/curl/lib/libcurl.4.dylib") }
+                        }
+                    }
+                }""",
+    """            case "macos" {
+                // macOS 适配：系统 libcurl（dyld 共享缓存）优先，见文件头 prepare 补丁说明
+                try { g_lib = ffi.load("/usr/lib/libcurl.4.dylib") }
+                catch e0 {
+                    try { g_lib = ffi.load("mac/libcurl.dylib") }
+                    catch e1 {
+                        try { g_lib = ffi.load("libcurl.dylib") }
+                        catch e2 {
+                            try { g_lib = ffi.load("libcurl.4.dylib") }
+                            catch e3 { g_lib = ffi.load("/opt/homebrew/opt/curl/lib/libcurl.4.dylib") }
+                        }
+                    }
+                }""",
+)
 # 跳过 Linux 库探测，系统 libiconv 位于 dyld 共享缓存。
 change(
     m / "LenoWeb/lib/web_charset.leno",

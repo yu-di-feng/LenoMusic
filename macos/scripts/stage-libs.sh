@@ -11,6 +11,9 @@ place Crypto crypto_native
 place Image image_native
 place SDL3 sdl3_native
 place Zlib zlib_native
+# 用 re-export 壳顶掉 SDK 随包的 libcurl 私有副本（见 native.sh 注释）
+mkdir -p work/build/leno_module/LenoWeb/lib/mac
+cp work/lib/libcurl.dylib work/build/leno_module/LenoWeb/lib/mac/libcurl.dylib
 for lib in SDL3 SDL3_ttf; do
     cp -L "work/sdl/lib/lib$lib.dylib" "work/lib/$lib.dylib"
     chmod u+w "work/lib/$lib.dylib"
