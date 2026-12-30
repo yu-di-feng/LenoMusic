@@ -103,6 +103,18 @@ change(
             }
         }""",
 )
+# macOS 红绿灯占位：fullSizeContentView 下原生三键画在标题栏左侧（约 7..60pt），
+# 自绘标题默认从 titlePad 起画会与它重叠 ⇒ macOS 下标题整体让开 78pt。
+change(
+    m / "LenoSDL3/lib/sdl_titlebar.leno",
+    """        // 标题文字区域：在中间控件和按钮组之间的空白处居中
+        float titleLeft = x + titlePad
+        float titleRight = w - titlePad""",
+    """        // 标题文字区域：在中间控件和按钮组之间的空白处居中
+        float titleLeft = x + titlePad
+        if _os() == "macos" { titleLeft = titleLeft + 78.0 }
+        float titleRight = w - titlePad""",
+)
 # 跳过 Linux 库探测，系统 libiconv 位于 dyld 共享缓存。
 change(
     m / "LenoWeb/lib/web_charset.leno",
