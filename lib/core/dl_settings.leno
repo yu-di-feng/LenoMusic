@@ -99,8 +99,9 @@ export struct DlSettings {
     int importDelay = 1500     // 每次搜索后的间隔（毫秒；风控用）
     int importLimit = 10       // 每源候选数
     int importWorkers = 2      // 同时匹配几行
-    // ★ 2026-12-29：黑夜模式（深色界面；issue #33）—— 默认关（老配置缺字段走浅色 ✓）
-    bool dark = false
+    // ★ 2026-12-29：黑夜模式（深色界面；issue #33）
+    //   ★ 2026-12-30：默认**开**（用户要求）；老配置缺字段也走深色 ✓；用户显式关掉的照常记住 ✓
+    bool dark = true
 }
 
 // 界面字号钳位（脏值回落 100 ✓）
